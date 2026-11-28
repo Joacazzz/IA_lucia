@@ -7,7 +7,9 @@ export default defineConfig({
     target: "es2020",
     rollupOptions: {
       output: {
-        manualChunks: { react: ["react", "react-dom"] },
+        manualChunks(id) {
+          if (/node_modules[\\/](react|react-dom)[\\/]/.test(id)) return "react";
+        },
       },
     },
   },
