@@ -4,7 +4,7 @@ import Modal from "../components/Modal";
 import { useToast } from "../components/Toasts";
 import { deptoLabel } from "../utils";
 
-export default function Atendentes({ deptos, deptosByKey }) {
+export default function Atendentes({ deptos, deptosByKey, canCreate, canDelete }) {
   const toast = useToast();
   const [lista, setLista] = useState(null);
   const [fDepto, setFDepto] = useState("");
@@ -37,21 +37,21 @@ export default function Atendentes({ deptos, deptosByKey }) {
               <option value="">Todos os deptos</option>
               {deptos.map((d) => <option key={d.chave} value={d.chave}>{d.nome}</option>)}
             </select>
-            <button className="btn btn-primary btn-sm" onClick={() => setNovo(true)}>+ Cadastrar</button>
+            {canCreate && <button className="btn btn-primary btn-sm" onClick={() => setNovo(true)}>+ Cadastrar</button>}
           </div>
         </div>
         {filtrada.length === 0 ? (
           <div className="empty"><div className="empty-icon">👤</div><div className="empty-text">Nenhum atendente cadastrado</div></div>
         ) : (
           <table>
-            <thead><tr><th>Nome</th><th>E-mail</th><th>Departamento</th><th></th></tr></thead>
+            <thead><tr><th>Nome</th><th>E-mail</th><th>Departamento</th>{canDelete && <th></th>}</tr></thead>
             <tbody>
               {filtrada.map((a) => (
                 <tr key={a.id}>
                   <td style={{ color: "var(--t)" }}>{a.nome}</td>
                   <td>{a.email}</td>
                   <td><span className="depto-tag">{deptoLabel(deptosByKey, a.departamento_chave)}</span></td>
-                  <td><button className="btn btn-danger btn-sm" onClick={() => remover(a)}>Remover</button></td>
+                  {canDelete && <td><button className="btn btn-danger btn-sm" onClick={() => remover(a)}>Remover</button></td>}
                 </tr>
               ))}
             </tbody>

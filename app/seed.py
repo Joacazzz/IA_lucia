@@ -5,6 +5,7 @@ import secrets
 from .config import settings
 from .database import client, db
 from .documents import next_id, utcnow
+from .rbac import ROLE_DEFAULTS
 from .security import hash_password
 
 log = logging.getLogger("lucia")
@@ -18,6 +19,7 @@ DEPARTAMENTOS = [
     ("ouvidoria",  "Ouvidoria",                "📢", "1006", "ouvidoria@empresa.com.br",  "Seg-Sex 08h-18h", "Reclamacoes e sugestoes."),
     ("compras",    "Compras e Licitacoes",     "🛒", "1007", "compras@empresa.com.br",    "Seg-Sex 08h-17h", "Fornecedores e cotacoes."),
     ("ti",         "Tecnologia da Informacao", "💻", "1008", "ti@empresa.com.br",        "Seg-Sex 08h-18h", "Infraestrutura digital."),
+    ("dev",        "Desenvolvimento",          "🧑‍💻", "1009", "dev@empresa.com.br",       "Seg-Sex 08h-18h", "Desenvolvimento e manutenção de sistemas."),
 ]
 
 
@@ -27,21 +29,24 @@ def init_db() -> None:
     db.departamentos.create_index("chave", unique=True)
     db.protocolos.create_index("numero", unique=True)
     db.atendentes.create_index("email", unique=True)
+    db.roles.create_index("chave", unique=True)
     for collection in ("usuarios", "departamentos", "protocolos", "atendentes"):
         db[collection].create_index("id", unique=True)
+    db.roles.create_index("id", unique=True)
     db.protocolos.create_index([("criado_em", -1), ("id", -1)])
     db.protocolos.create_index([("status", 1), ("criado_em", -1)])
     db.atendentes.create_index("departamento_chave")
 
     _seed_departamentos()
+    _seed_roles()
     _seed_admin()
 
 
 def _seed_departamentos() -> None:
-    if db.departamentos.find_one({}, {"_id": 1}):
-        return
-    documentos = [
-        {
+    for chave, nome, icone, ramal, email, horario, descricao in DEPARTAMENTOS:
+        if db.departamentos.find_one({"chave": chave}, {"_id": 1}):
+            continue
+        db.departamentos.insert_one({
             "id": next_id("departamentos"),
             "chave": chave,
             "nome": nome,
@@ -51,10 +56,21 @@ def _seed_departamentos() -> None:
             "horario": horario,
             "descricao": descricao,
             "ativo": True,
-        }
-        for chave, nome, icone, ramal, email, horario, descricao in DEPARTAMENTOS
-    ]
-    db.departamentos.insert_many(documentos)
+        })
+
+
+def _seed_roles() -> None:
+    for chave, defaults in ROLE_DEFAULTS.items():
+        if db.roles.find_one({"chave": chave}, {"_id": 1}):
+            continue
+        db.roles.insert_one({
+            "id": next_id("roles"),
+            "chave": chave,
+            **defaults,
+            "ativo": True,
+            "sistema": True,
+            "criado_em": utcnow(),
+        })
 
 
 def _seed_admin() -> None:

@@ -10,9 +10,9 @@ from ..database import get_db
 from ..documents import next_id, utcnow
 from ..realtime import manager
 from ..schemas import ProtoCreate, ProtocoloOut, ProtoUpdate, Status
-from ..security import get_current_user, require_admin
+from ..security import require_permission
 
-router = APIRouter(prefix="/protocolos", tags=["Protocolos"], dependencies=[Depends(get_current_user)])
+router = APIRouter(prefix="/protocolos", tags=["Protocolos"])
 _TZ = ZoneInfo(settings.TIMEZONE)
 
 
@@ -29,6 +29,7 @@ def listar(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db=Depends(get_db),
+    _user: dict = Depends(require_permission("protocolos.read")),
 ):
     filtro = {}
     if departamento:
@@ -51,7 +52,11 @@ def listar(
 
 
 @router.get("/{numero}", response_model=ProtocoloOut)
-def buscar(numero: str, db=Depends(get_db)):
+def buscar(
+    numero: str,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("protocolos.read")),
+):
     p = db.protocolos.find_one({"numero": numero})
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
@@ -59,7 +64,12 @@ def buscar(numero: str, db=Depends(get_db)):
 
 
 @router.post("", status_code=201, response_model=ProtocoloOut)
-def criar(body: ProtoCreate, background: BackgroundTasks, db=Depends(get_db)):
+def criar(
+    body: ProtoCreate,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("protocolos.create")),
+):
     depto = db.departamentos.find_one({"chave": body.departamento_chave})
     if not depto:
         raise HTTPException(400, "Departamento inválido.")
@@ -91,7 +101,13 @@ def criar(body: ProtoCreate, background: BackgroundTasks, db=Depends(get_db)):
 
 
 @router.patch("/{numero}", response_model=ProtocoloOut)
-def atualizar(numero: str, body: ProtoUpdate, background: BackgroundTasks, db=Depends(get_db)):
+def atualizar(
+    numero: str,
+    body: ProtoUpdate,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("protocolos.update")),
+):
     p = db.protocolos.find_one({"numero": numero})
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
@@ -116,7 +132,11 @@ def atualizar(numero: str, body: ProtoUpdate, background: BackgroundTasks, db=De
 
 
 @router.delete("/{numero}")
-def deletar(numero: str, db=Depends(get_db)):
+def deletar(
+    numero: str,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("protocolos.delete")),
+):
     p = db.protocolos.find_one({"numero": numero})
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")

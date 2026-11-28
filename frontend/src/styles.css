@@ -86,6 +86,17 @@ body { font-family:'DM Sans',sans-serif; background:var(--bg); color:var(--t); m
 .select:focus,.input:focus { border-color:var(--acc); box-shadow:0 0 0 3px var(--acc-g); }
 .input { width:190px; }
 .input::placeholder { color:var(--t3); }
+.roles-grid { display:grid; grid-template-columns:minmax(260px, .8fr) minmax(360px, 1.2fr); gap:16px; align-items:start; }
+.role-list { display:grid; gap:10px; padding:16px; }
+.role-item { border:1px solid var(--b); border-radius:var(--r); padding:14px; }
+.role-item-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.role-item code,.role-permission code { display:block; color:var(--t3); font:11px 'DM Mono',monospace; }
+.role-item p { margin:8px 0; color:var(--t2); }
+.role-form { padding:16px; }
+.role-permissions { border:1px solid var(--b); border-radius:var(--r); padding:12px; margin:0 0 16px; max-height:310px; overflow:auto; }
+.role-permissions legend { padding:0 5px; }
+.role-permission { display:flex; align-items:flex-start; gap:9px; padding:7px 0; color:var(--t2); cursor:pointer; }
+.role-permission input { margin-top:5px; accent-color:var(--acc); }
 
 /* ── CARDS ──────────────────────────────────────────────── */
 .stats-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-bottom:22px; }
@@ -193,6 +204,7 @@ tr:hover td { background:#f8fbf9; }
   .topbar { padding:15px 22px; }
   .stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .charts-grid { grid-template-columns:1fr 1.2fr; }
+  .roles-grid { grid-template-columns:1fr; }
 }
 
 @media (max-width: 680px) {

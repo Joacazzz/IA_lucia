@@ -39,6 +39,14 @@ def _unauthorized() -> HTTPException:
     return HTTPException(401, "Token inválido ou expirado.", headers={"WWW-Authenticate": "Bearer"})
 
 
+def resolve_user(user: dict, db) -> dict:
+    role = db.roles.find_one({"chave": user.get("papel"), "ativo": True}, {"_id": 0})
+    resolved = dict(user)
+    resolved["papel_nome"] = role.get("nome", user["papel"]) if role else user["papel"]
+    resolved["permissoes"] = role.get("permissoes", []) if role else []
+    return resolved
+
+
 def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
     db=Depends(get_db),
@@ -52,10 +60,19 @@ def get_current_user(
     user = db.usuarios.find_one({"email": email, "ativo": True})
     if not user:
         raise _unauthorized()
-    return user
+    return resolve_user(user, db)
+
+
+def require_permission(permission: str):
+    def verificar(user: dict = Depends(get_current_user)) -> dict:
+        if permission not in user.get("permissoes", []):
+            raise HTTPException(403, "Você não possui permissão para esta ação.")
+        return user
+
+    return verificar
 
 
 def require_admin(user: dict = Depends(get_current_user)) -> dict:
-    if user["papel"] != "admin":
-        raise HTTPException(403, "Acesso restrito a administradores.")
+    if "usuarios.create" not in user.get("permissoes", []):
+        raise HTTPException(403, "Você não possui permissão para esta ação.")
     return user
