@@ -11,6 +11,28 @@ atendentes, departamentos e notificações em tempo real.
 
 A versão de Python do projeto está indicada em `.python-version`.
 
+## Estrutura do projeto
+
+```text
+app/
+├── main.py                 # ponto de entrada da API (uvicorn app.main:app)
+├── api/routers/            # endpoints FastAPI
+├── core/                   # configuração, segurança e permissões RBAC
+├── db/                     # conexão, helpers e seed do MongoDB
+├── migrations/             # ferramentas de migração de dados
+├── services/               # serviços compartilhados, como WebSocket
+└── schemas.py              # modelos de entrada e saída da API
+frontend/                   # painel React/Vite
+tests/
+├── api/
+├── migrations/
+└── rbac/
+```
+
+O painel, dependências, CI e configurações de deploy permanecem em seus
+diretórios/locais próprios. Os testes continuam sendo executados da raiz com
+`python -m pytest -q`.
+
 ## Executar localmente no Windows
 
 Abra um PowerShell na pasta do projeto. Se `py -3.14` não estiver disponível,

@@ -12,7 +12,11 @@
 
 ## O que mudou
 
-**Backend (`app/`)** — dividido em módulos (config, schemas, security, routers, seed).
+**Backend (`app/`)** — organizado em pacotes: `api/routers` (endpoints),
+`core` (configuração, segurança e RBAC), `db` (MongoDB, helpers e seed),
+`migrations` (migração de dados) e `services` (serviços compartilhados). Os
+schemas ficam em `app/schemas.py`; `app/main.py` permanece como ponto de
+entrada compatível com `uvicorn app.main:app`.
 - Rotas de banco viram `def` (threadpool); broadcast do WebSocket via `BackgroundTasks`.
 - `GET /protocolos` agora tem `limit`, `offset`, `q` (busca) e devolve o total no header `X-Total-Count` (o corpo continua sendo uma lista).
 - Novo `GET /dashboard/resumo`: totais por status/departamento, últimos 7 dias e 5 recentes, agregados no banco, em 1 requisição.
@@ -33,7 +37,8 @@
 - Antes: ~3,7 MB de JS (Babel 2,3 MB + react-dom dev 1,08 MB + Chart.js 205 KB + react 110 KB), mais a compilação no navegador.
 - Depois: 164 KB iniciais (53 KB gzip) + 187 KB do dashboard (65 KB gzip) carregados sob demanda.
 - Teste local com 60 protocolos: dashboard pronto ~0,9 s após o login.
-- Testes: 12 testes automatizados passando no Python 3.14 (`pytest`) e um teste de navegador anterior (login, dashboard, paginação, busca, criar protocolo, tempo real, mudar status, token inválido). O importador de SQLite tem teste dedicado.
+- Testes: a suíte automatizada cobre API, RBAC e importação do SQLite. Execute
+  `python -m pytest -q` da raiz do projeto.
 - O backend agora usa MongoDB Atlas; os testes de API usam banco MongoDB isolado em memória.
 
 ## Segurança — fazer junto com o deploy
