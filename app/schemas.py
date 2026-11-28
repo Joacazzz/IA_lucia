@@ -1,9 +1,13 @@
 import datetime as dt
 from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, field_validator
 
 Status = Literal["Aberto", "Em andamento", "Resolvido", "Cancelado"]
+
+
+def _normalize_email(value):
+    return value.strip().lower() if isinstance(value, str) else value
 
 
 def _utc_iso(v: Optional[dt.datetime]) -> Optional[str]:
@@ -25,8 +29,18 @@ class ORM(BaseModel):
 
 # ── Auth ──
 class LoginIn(BaseModel):
-    email: str
+    email: EmailStr
     password: str
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value):
+        return _normalize_email(value)
+
+
+class WSTicketOut(BaseModel):
+    ticket: str
+    expires_in: int
 
 
 class TrocarSenhaIn(BaseModel):
@@ -46,10 +60,15 @@ class UsuarioOut(ORM):
 
 class UsuarioIn(BaseModel):
     nome: str
-    email: str
+    email: EmailStr
     senha: str = Field(min_length=8, max_length=72)
     papel: str = Field(default="atendente", min_length=2, max_length=40)
     departamento_chave: Optional[str] = None
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value):
+        return _normalize_email(value)
 
 
 class PermissionOut(BaseModel):
@@ -115,8 +134,13 @@ class ProtocoloOut(ORM):
 # ── Atendentes ──
 class AtendenteIn(BaseModel):
     nome: str = Field(min_length=1, max_length=200)
-    email: str
+    email: EmailStr
     departamento_chave: str
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value):
+        return _normalize_email(value)
 
 
 class AtendenteOut(ORM):

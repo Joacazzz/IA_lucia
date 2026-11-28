@@ -30,6 +30,9 @@ def init_db() -> None:
     db.protocolos.create_index("numero", unique=True)
     db.atendentes.create_index("email", unique=True)
     db.roles.create_index("chave", unique=True)
+    db.login_attempts.create_index("expires_at", expireAfterSeconds=0)
+    db.ws_tickets.create_index("expires_at", expireAfterSeconds=0)
+    db.audit_logs.create_index([("created_at", -1)])
     for collection in ("usuarios", "departamentos", "protocolos", "atendentes"):
         db[collection].create_index("id", unique=True)
     db.roles.create_index("id", unique=True)

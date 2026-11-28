@@ -1,3 +1,5 @@
+import hashlib
+import secrets
 import datetime as dt
 from typing import Optional
 
@@ -5,6 +7,7 @@ import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from passlib.context import CryptContext
+from pymongo import ReturnDocument
 
 from .config import settings
 from ..db.database import get_db
@@ -13,6 +16,7 @@ ALGORITHM = "HS256"
 
 _pwd = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__rounds=12)
 _bearer = HTTPBearer(auto_error=False)
+WS_TICKET_TTL_SECONDS = 60
 
 
 def hash_password(plain: str) -> str:
@@ -33,6 +37,31 @@ def decode_token(token: str) -> Optional[dict]:
         return jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError:
         return None
+
+
+def _ticket_digest(ticket: str) -> str:
+    return hashlib.sha256(ticket.encode("utf-8")).hexdigest()
+
+
+def issue_ws_ticket(user: dict, db) -> str:
+    ticket = secrets.token_urlsafe(32)
+    expires_at = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(
+        seconds=WS_TICKET_TTL_SECONDS
+    )
+    db.ws_tickets.insert_one({
+        "_id": _ticket_digest(ticket),
+        "email": user["email"],
+        "expires_at": expires_at,
+    })
+    return ticket
+
+
+def consume_ws_ticket(ticket: str, db) -> Optional[dict]:
+    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    return db.ws_tickets.find_one_and_delete({
+        "_id": _ticket_digest(ticket),
+        "expires_at": {"$gt": now},
+    })
 
 
 def _unauthorized() -> HTTPException:

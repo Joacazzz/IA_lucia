@@ -96,8 +96,171 @@ def test_websocket_exige_permissao_de_leitura_de_protocolos(client, auth):
         papel="sem-protocolos",
         setor="suporte",
     )
-    token = usuario["Authorization"].split(" ", 1)[1]
+    ticket = client.post("/auth/ws-ticket", headers=usuario, json={})
+    assert ticket.status_code == 403
+
+
+def test_escopo_de_protocolos_e_dashboard_por_setor(client, auth):
+    rh = criar_usuario(
+        client,
+        auth,
+        "atendente-rh@example.com",
+        papel="atendente",
+        setor="rh",
+    )
+    protocolos_anteriores = client.get("/protocolos", headers=rh).json()
+    numeros_anteriores = {item["numero"] for item in protocolos_anteriores}
+    protocolo_rh = client.post(
+        "/protocolos",
+        headers=auth,
+        json={
+            "departamento_chave": "rh",
+            "nome_solicitante": "Solicitante RH",
+            "contato": "rh-private@example.com",
+            "descricao": "RH",
+        },
+    ).json()
+    protocolo_juridico = client.post(
+        "/protocolos",
+        headers=auth,
+        json={
+            "departamento_chave": "juridico",
+            "nome_solicitante": "Solicitante Jurídico",
+            "contato": "juridico-private@example.com",
+            "descricao": "Jurídico",
+        },
+    ).json()
+
+    protocolos = client.get("/protocolos", headers=rh)
+    assert protocolos.status_code == 200
+    numeros_visiveis = {item["numero"] for item in protocolos.json()}
+    assert numeros_visiveis == numeros_anteriores | {protocolo_rh["numero"]}
+    assert all(item["departamento_chave"] == "rh" for item in protocolos.json())
+    assert int(protocolos.headers["X-Total-Count"]) == len(numeros_anteriores) + 1
+    assert client.get(
+        f"/protocolos/{protocolo_juridico['numero']}",
+        headers=rh,
+    ).status_code == 404
+    assert client.get(
+        "/protocolos?departamento=juridico",
+        headers=rh,
+    ).json() == []
+    resumo = client.get("/dashboard/resumo", headers=rh).json()
+    assert set(resumo["por_departamento"]) <= {"rh"}
+    assert resumo["por_departamento"]["rh"] == len(numeros_anteriores) + 1
+    assert client.post(
+        "/protocolos",
+        headers=rh,
+        json={
+            "departamento_chave": "juridico",
+            "nome_solicitante": "Tentativa",
+            "descricao": "Não autorizado",
+        },
+    ).status_code == 403
+
+
+def test_websocket_entrega_eventos_somente_do_setor(client, auth):
+    rh = criar_usuario(
+        client,
+        auth,
+        "ws-rh@example.com",
+        papel="atendente",
+        setor="rh",
+    )
+    ticket_response = client.post("/auth/ws-ticket", headers=rh, json={})
+    assert ticket_response.status_code == 200
+
+    with client.websocket_connect(f"/ws?ticket={ticket_response.json()['ticket']}") as ws:
+        protocolo_juridico = client.post(
+            "/protocolos",
+            headers=auth,
+            json={
+                "departamento_chave": "juridico",
+                "nome_solicitante": "Jurídico",
+                "descricao": "Evento de outro setor",
+            },
+        )
+        assert protocolo_juridico.status_code == 201
+
+        protocolo_rh = client.post(
+            "/protocolos",
+            headers=auth,
+            json={
+                "departamento_chave": "rh",
+                "nome_solicitante": "RH",
+                "descricao": "Evento do próprio setor",
+            },
+        )
+        assert protocolo_rh.status_code == 201
+        evento = ws.receive_json()
+
+    assert evento["departamento"] == "rh"
+    assert evento["protocolo"] == protocolo_rh.json()["numero"]
+
+
+def test_usuario_sem_setor_nao_consulta_protocolos(client, auth):
+    user = criar_usuario(
+        client,
+        auth,
+        "sem-setor@example.com",
+        papel="atendente",
+    )
+    response = client.get("/protocolos", headers=user)
+
+    assert response.status_code == 200
+    assert response.json() == []
+    assert response.headers["X-Total-Count"] == "0"
+
+
+def test_exclusao_registra_auditoria_sem_dados_pessoais(client, auth):
+    protocolo = client.post(
+        "/protocolos",
+        headers=auth,
+        json={
+            "departamento_chave": "rh",
+            "nome_solicitante": "Nome Confidencial",
+            "contato": "privado@example.com",
+            "descricao": "Conteúdo privado",
+        },
+    ).json()
+
+    response = client.delete(f"/protocolos/{protocolo['numero']}", headers=auth)
+
+    assert response.status_code == 200
+    from app.db.database import db
+
+    audit = db.audit_logs.find_one({"entity_id": protocolo["id"]}, {"_id": 0})
+    assert audit["protocol_number"] == protocolo["numero"]
+    assert audit["actor_id"] == 1
+    assert audit["action"] == "deleted"
+    assert "nome_solicitante" not in audit
+    assert "contato" not in audit
+    assert "descricao" not in audit
+    assert db.protocolos.find_one({"numero": protocolo["numero"]}) is None
+
+
+def test_websocket_ticket_revalida_permissao_apos_emissao(client, auth):
+    usuario_ti = criar_usuario(client, auth, "admin-ws-revalida@example.com", setor="ti")
+    role = criar_role(client, usuario_ti, "role-ws-revalida", ["protocolos.read"])
+    assert role.status_code == 201
+    user = criar_usuario(
+        client,
+        auth,
+        "ws-revalida@example.com",
+        papel="role-ws-revalida",
+        setor="rh",
+    )
+    ticket_response = client.post("/auth/ws-ticket", headers=user, json={})
+    assert ticket_response.status_code == 200
+    ticket = ticket_response.json()["ticket"]
+    # Role permissions are resolved at connection time, not copied into the ticket.
+    from app.db.database import db
+
+    db.roles.update_one(
+        {"chave": "role-ws-revalida"},
+        {"$set": {"permissoes": ["dashboard.read"]}},
+    )
     with pytest.raises(WebSocketDisconnect) as desconectado:
-        with client.websocket_connect(f"/ws?token={token}"):
+        with client.websocket_connect(f"/ws?ticket={ticket}"):
             pass
     assert desconectado.value.code == 4403

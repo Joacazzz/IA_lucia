@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 
+from ...core.access import protocol_filter
 from ...core.config import settings
 from ...core.security import require_permission
 from ...db.database import get_db
@@ -42,6 +43,7 @@ def listar(
             {"nome_solicitante": {"$regex": termo, "$options": "i"}},
             {"numero": {"$regex": termo, "$options": "i"}},
         ]
+    filtro = protocol_filter(_user, filtro)
     response.headers["X-Total-Count"] = str(db.protocolos.count_documents(filtro))
     return list(
         db.protocolos.find(filtro)
@@ -57,7 +59,7 @@ def buscar(
     db=Depends(get_db),
     _user: dict = Depends(require_permission("protocolos.read")),
 ):
-    p = db.protocolos.find_one({"numero": numero})
+    p = db.protocolos.find_one(protocol_filter(_user, {"numero": numero}))
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
     return p
@@ -70,6 +72,11 @@ def criar(
     db=Depends(get_db),
     _user: dict = Depends(require_permission("protocolos.create")),
 ):
+    if _user.get("papel") != "admin" and (
+        not _user.get("departamento_chave")
+        or body.departamento_chave != _user["departamento_chave"]
+    ):
+        raise HTTPException(403, "Você só pode criar protocolos do seu setor.")
     depto = db.departamentos.find_one({"chave": body.departamento_chave})
     if not depto:
         raise HTTPException(400, "Departamento inválido.")
@@ -108,7 +115,7 @@ def atualizar(
     db=Depends(get_db),
     _user: dict = Depends(require_permission("protocolos.update")),
 ):
-    p = db.protocolos.find_one({"numero": numero})
+    p = db.protocolos.find_one(protocol_filter(_user, {"numero": numero}))
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
     atualizacao = {}
@@ -126,6 +133,7 @@ def atualizar(
         "mensagem": f"Protocolo {p['numero']} → {p['status']}",
         "protocolo": p["numero"],
         "status": p["status"],
+        "departamento": p["departamento_chave"],
         "timestamp": _agora(),
     })
     return p
@@ -137,8 +145,17 @@ def deletar(
     db=Depends(get_db),
     _user: dict = Depends(require_permission("protocolos.delete")),
 ):
-    p = db.protocolos.find_one({"numero": numero})
+    p = db.protocolos.find_one(protocol_filter(_user, {"numero": numero}))
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
+    db.audit_logs.insert_one({
+        "entity": "protocolo",
+        "entity_id": p["id"],
+        "protocol_number": p["numero"],
+        "action": "deleted",
+        "actor_id": _user["id"],
+        "actor_role": _user["papel"],
+        "created_at": utcnow(),
+    })
     db.protocolos.delete_one({"id": p["id"]})
     return {"mensagem": f"Protocolo {numero} removido."}

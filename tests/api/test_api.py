@@ -14,6 +14,35 @@ def test_login_e_rotas_protegidas(client, auth):
     assert client.get("/auth/me", headers=auth).json()["papel"] == "admin"
 
 
+def test_login_normaliza_email(client):
+    response = client.post(
+        "/auth/login",
+        json={"email": "  ADMIN@LUCIA.COM  ", "password": "senha-de-teste-1"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["user"]["email"] == "admin@lucia.com"
+
+
+def test_login_limita_tentativas_por_ip_e_email(client):
+    payload = {"email": "nao-existe@example.com", "password": "senha-incorreta"}
+    falhas = [client.post("/auth/login", json=payload) for _ in range(5)]
+    bloqueado = client.post("/auth/login", json=payload)
+
+    assert all(response.status_code == 401 for response in falhas)
+    assert bloqueado.status_code == 429
+    assert int(bloqueado.headers["Retry-After"]) > 0
+
+
+def test_login_rejeita_email_invalido(client):
+    response = client.post(
+        "/auth/login",
+        json={"email": "nao-e-email", "password": "senha"},
+    )
+
+    assert response.status_code == 422
+
+
 def test_departamentos_seed(client, auth):
     r = client.get("/departamentos", headers=auth)
     assert r.status_code == 200 and len(r.json()) == 9
@@ -85,18 +114,24 @@ def test_usuarios_so_admin_e_trocar_senha(client, auth):
     assert client.post("/auth/login", json={"email": "ate@x.com", "password": "novasenha1"}).status_code == 200
 
 
-def test_websocket_exige_token_e_recebe_broadcast(client, auth):
+def test_websocket_exige_ticket_de_uso_unico_e_recebe_broadcast(client, auth):
     with pytest.raises(WebSocketDisconnect):
-        with client.websocket_connect("/ws?token=invalido"):
+        with client.websocket_connect("/ws?ticket=invalido"):
             pass
-    token = auth["Authorization"].split()[1]
-    with client.websocket_connect(f"/ws?token={token}") as ws:
+    ticket_response = client.post("/auth/ws-ticket", headers=auth, json={})
+    assert ticket_response.status_code == 200
+    ticket = ticket_response.json()["ticket"]
+    assert ticket_response.json()["expires_in"] == 60
+    with client.websocket_connect(f"/ws?ticket={ticket}") as ws:
         p = novo(client, auth, nome="Realtime").json()
         msg = ws.receive_json()
         assert msg["tipo"] == "novo_protocolo" and msg["protocolo"] == p["numero"]
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws?ticket={ticket}"):
+            pass
 
 
-def test_secret_key_obrigatoria_fora_do_sqlite():
+def test_legacy_database_url_is_rejected():
     from app.core.config import Settings
     with pytest.raises(ValueError):
         Settings(DATABASE_URL="postgresql://u:p@h/db", SECRET_KEY="")

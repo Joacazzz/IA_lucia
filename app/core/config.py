@@ -17,13 +17,13 @@ class Settings(BaseSettings):
     MONGODB_URI: str = "mongodb://localhost:27017"
     MONGODB_DATABASE: str = "lucia"
     SECRET_KEY: str = ""
-    CORS_ORIGINS: str = "*"
+    CORS_ORIGINS: str = ""
     TOKEN_HORAS: int = 8
     TIMEZONE: str = "America/Sao_Paulo"
 
     # Usados apenas na primeira execução, quando ainda não existe nenhum usuário.
     ADMIN_EMAIL: str = "admin@lucia.com"
-    ADMIN_PASSWORD: str = "123@mudar"
+    ADMIN_PASSWORD: str = ""
 
     @model_validator(mode="after")
     def _validar(self):

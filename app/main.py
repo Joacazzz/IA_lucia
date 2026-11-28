@@ -7,7 +7,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from .api.routers import atendentes, auth, dashboard, departamentos, protocolos, roles, usuarios
 from .core.config import settings
-from .core.security import decode_token, resolve_user
+from .core.security import consume_ws_ticket, resolve_user
 from .db.database import get_db
 from .db.seed import init_db
 from .services.realtime import manager
@@ -47,16 +47,25 @@ def health():
 
 
 @app.websocket("/ws")
-async def ws_endpoint(ws: WebSocket, token: str = "", db=Depends(get_db)):
-    payload = decode_token(token)
-    user = db.usuarios.find_one({"email": payload.get("sub"), "ativo": True}) if payload else None
+async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
+    ticket_data = consume_ws_ticket(ticket, db) if ticket else None
+    user = (
+        db.usuarios.find_one({"email": ticket_data["email"], "ativo": True})
+        if ticket_data
+        else None
+    )
     if not user:
         await ws.close(code=4401)  # não autenticado
         return
-    if "protocolos.read" not in resolve_user(user, db).get("permissoes", []):
+    resolved_user = resolve_user(user, db)
+    if "protocolos.read" not in resolved_user.get("permissoes", []):
         await ws.close(code=4403)
         return
-    await manager.connect(ws)
+    await manager.connect(
+        ws,
+        is_admin=resolved_user.get("papel") == "admin",
+        departamento_chave=resolved_user.get("departamento_chave"),
+    )
     try:
         while True:
             await ws.receive_text()  # mantém a conexão; o cliente envia "ping" periódico

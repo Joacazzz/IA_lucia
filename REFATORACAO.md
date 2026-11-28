@@ -24,7 +24,8 @@ entrada compatível com `uvicorn app.main:app`.
 - Cliente MongoDB reutilizado, GZip nas respostas.
 - Número do protocolo agora vem do `id` (antes `count()+1`, que **gerava número duplicado depois de excluir um protocolo** e dava erro 500).
 - Datas saem em UTC com fuso (antes apareciam 3 h deslocadas no painel).
-- WebSocket exige token: `/ws?token=...`.
+- WebSocket usa ticket de uso único e curta duração, emitido pela API; eventos
+  são filtrados pelo setor do usuário.
 - Status validado (`Aberto`, `Em andamento`, `Resolvido`, `Cancelado`).
 - Banco migrado de SQLAlchemy/SQLite para MongoDB; importador disponível para transferir os registros do antigo `lucia.db`.
 - Dependências enxutas (removidos `requests`, `python-multipart`, `python-dotenv`, `python-jose` → `PyJWT`).

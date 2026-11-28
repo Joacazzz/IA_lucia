@@ -95,6 +95,9 @@ Para apontar o painel para uma API diferente, crie ou ajuste `frontend\.env`:
 VITE_API_URL=http://localhost:8000
 ```
 
+Na API, configure `CORS_ORIGINS=http://localhost:5173` para permitir o painel
+local. O padrão é vazio e não libera origens automaticamente.
+
 Reinicie o Vite depois de alterar esse arquivo. A URL deve ser a origem da API,
 sem `/` no final. O endereço usado pelo painel em produção deve ser configurado
 separadamente.
@@ -114,6 +117,13 @@ raiz. As principais são:
 | `ADMIN_PASSWORD` | Senha usada para criar o primeiro usuário administrador. |
 | `TOKEN_HORAS` | Duração dos tokens de autenticação, em horas. |
 | `TIMEZONE` | Fuso horário dos dados do dashboard. |
+
+`ADMIN_PASSWORD` fica vazio por padrão. Se não for configurada antes da criação
+do primeiro admin, a API gera uma senha aleatória e a registra no log de
+inicialização; copie-a de forma segura e troque-a após o primeiro login.
+`CORS_ORIGINS` também fica vazio por padrão (nenhuma origem liberada). Em
+desenvolvimento local, permita explicitamente `http://localhost:5173`; em
+produção, configure somente a origem pública do painel.
 
 Defina `ADMIN_EMAIL` e `ADMIN_PASSWORD` antes da primeira inicialização para
 escolher as credenciais do administrador inicial. Não compartilhe nem versione
@@ -141,6 +151,18 @@ criar roles: use `POST /usuarios` para cadastrar um usuário administrativo no
 setor de TI ou Dev e faça login com essa conta.
 
 Usuários e roles podem ser cadastrados também nas respectivas telas do painel.
+
+O admin consulta protocolos de todos os setores. Outros papéis ficam limitados
+ao próprio setor; usuários sem setor não recebem protocolos. O dashboard, as
+rotas de detalhe e as notificações WebSocket aplicam o mesmo escopo. A API
+limita tentativas de login a cinco por combinação de IP e e-mail em uma janela
+de 15 minutos. E-mails são validados e normalizados para minúsculas.
+
+O WebSocket é autenticado por tickets de uso único, válidos por 60 segundos:
+o painel os solicita em `POST /auth/ws-ticket` e os utiliza ao abrir `/ws`.
+Exclusões de protocolos mantêm a remoção, mas geram um registro em `audit_logs`
+com o número do protocolo, o ID do autor, a ação e a data, sem copiar nome,
+contato ou descrição do solicitante.
 
 ### Importar dados do antigo SQLite
 

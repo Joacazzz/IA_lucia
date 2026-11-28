@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { WS_URL } from "../api";
+import { api, WS_URL } from "../api";
 
 /** WebSocket autenticado, com reconexão exponencial e ping para manter a conexão viva. */
 export function useRealtime(token, onMessage, onStatus) {
@@ -12,8 +12,21 @@ export function useRealtime(token, onMessage, onStatus) {
     if (!token) return;
     let ws, retry = 0, timer, ping, closed = false;
 
-    const connect = () => {
-      ws = new WebSocket(`${WS_URL}?token=${encodeURIComponent(token)}`);
+    const scheduleReconnect = () => {
+      if (!closed) timer = setTimeout(connect, Math.min(30000, 1000 * 2 ** retry++));
+    };
+
+    const connect = async () => {
+      try {
+        const { ticket } = await api.post("/auth/ws-ticket", {});
+        if (closed) return;
+        ws = new WebSocket(`${WS_URL}?ticket=${encodeURIComponent(ticket)}`);
+      } catch {
+        status.current?.(false);
+        scheduleReconnect();
+        return;
+      }
+
       ws.onopen = () => {
         retry = 0;
         status.current?.(true);
@@ -25,7 +38,7 @@ export function useRealtime(token, onMessage, onStatus) {
       ws.onclose = () => {
         clearInterval(ping);
         status.current?.(false);
-        if (!closed) timer = setTimeout(connect, Math.min(30000, 1000 * 2 ** retry++));
+        scheduleReconnect();
       };
     };
 
