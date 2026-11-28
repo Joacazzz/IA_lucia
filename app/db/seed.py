@@ -2,11 +2,11 @@
 import logging
 import secrets
 
-from .config import settings
+from ..core.config import settings
+from ..core.rbac import ROLE_DEFAULTS
+from ..core.security import hash_password
 from .database import client, db
 from .documents import next_id, utcnow
-from .rbac import ROLE_DEFAULTS
-from .security import hash_password
 
 log = logging.getLogger("lucia")
 

@@ -1,6 +1,6 @@
 from pymongo import MongoClient
 
-from .config import settings
+from ..core.config import settings
 
 
 client = MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=10_000)

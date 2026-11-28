@@ -97,6 +97,6 @@ def test_websocket_exige_token_e_recebe_broadcast(client, auth):
 
 
 def test_secret_key_obrigatoria_fora_do_sqlite():
-    from app.config import Settings
+    from app.core.config import Settings
     with pytest.raises(ValueError):
         Settings(DATABASE_URL="postgresql://u:p@h/db", SECRET_KEY="")

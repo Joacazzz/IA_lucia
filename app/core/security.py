@@ -7,7 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from passlib.context import CryptContext
 
 from .config import settings
-from .database import get_db
+from ..db.database import get_db
 
 ALGORITHM = "HS256"
 

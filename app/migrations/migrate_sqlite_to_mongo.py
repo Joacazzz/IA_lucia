@@ -4,7 +4,7 @@ import datetime as dt
 import sqlite3
 from pathlib import Path
 
-from .database import db
+from ..db.database import db
 
 _COLLECTIONS = {
     "usuarios": ("id", "nome", "email", "senha_hash", "papel", "ativo", "criado_em"),

@@ -129,7 +129,7 @@ interrompe a importação se encontrar dados para evitar duplicações.
 Com `MONGODB_URI` e `MONGODB_DATABASE` configurados no `.env`, execute na raiz:
 
 ```powershell
-python -m app.migrate_sqlite_to_mongo .\lucia.db
+python -m app.migrations.migrate_sqlite_to_mongo .\lucia.db
 ```
 
 O importador mantém os IDs, protocolos, usuários e senhas existentes. Guarde

@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..database import get_db
-from ..documents import next_id, utcnow
-from ..schemas import UsuarioIn, UsuarioOut
-from ..security import hash_password, require_permission, resolve_user
+from ...core.security import hash_password, require_permission, resolve_user
+from ...db.database import get_db
+from ...db.documents import next_id, utcnow
+from ...schemas import UsuarioIn, UsuarioOut
 
 router = APIRouter(prefix="/usuarios", tags=["Usuários"])
 

@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..database import get_db
-from ..schemas import LoginIn, TrocarSenhaIn, UsuarioOut
-from ..security import create_token, get_current_user, hash_password, resolve_user, verify_password
+from ...core.security import create_token, get_current_user, hash_password, resolve_user, verify_password
+from ...db.database import get_db
+from ...schemas import LoginIn, TrocarSenhaIn, UsuarioOut
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 

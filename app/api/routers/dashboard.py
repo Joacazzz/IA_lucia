@@ -3,10 +3,10 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends
 
-from ..config import settings
-from ..database import get_db
-from ..schemas import DiaTotal, ResumoOut
-from ..security import require_permission
+from ...core.config import settings
+from ...core.security import require_permission
+from ...db.database import get_db
+from ...schemas import DiaTotal, ResumoOut
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 _TZ = ZoneInfo(settings.TIMEZONE)

@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..database import get_db
-from ..schemas import DepartamentoOut
-from ..security import require_permission
+from ...core.security import require_permission
+from ...db.database import get_db
+from ...schemas import DepartamentoOut
 
 router = APIRouter(prefix="/departamentos", tags=["Departamentos"])
 

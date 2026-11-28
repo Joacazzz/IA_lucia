@@ -5,12 +5,12 @@ from fastapi import Depends, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
-from .config import settings
-from .database import get_db
-from .realtime import manager
-from .routers import atendentes, auth, dashboard, departamentos, protocolos, roles, usuarios
-from .security import decode_token, resolve_user
-from .seed import init_db
+from .api.routers import atendentes, auth, dashboard, departamentos, protocolos, roles, usuarios
+from .core.config import settings
+from .core.security import decode_token, resolve_user
+from .db.database import get_db
+from .db.seed import init_db
+from .services.realtime import manager
 
 logging.basicConfig(level=logging.INFO)
 

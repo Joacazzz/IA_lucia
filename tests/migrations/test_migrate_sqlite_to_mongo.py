@@ -3,7 +3,7 @@ import sqlite3
 import mongomock
 import pytest
 
-from app import migrate_sqlite_to_mongo as migrator
+from app.migrations import migrate_sqlite_to_mongo as migrator
 
 
 def test_migrate_importa_ids_datas_e_impede_repeticao(tmp_path, monkeypatch):

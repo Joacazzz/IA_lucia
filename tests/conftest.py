@@ -10,7 +10,7 @@ import pytest
 import mongomock
 from fastapi.testclient import TestClient
 
-from app import database
+from app.db import database
 
 database.client = mongomock.MongoClient()
 database.db = database.client["lucia_test"]

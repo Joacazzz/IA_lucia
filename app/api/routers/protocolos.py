@@ -5,12 +5,12 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 
-from ..config import settings
-from ..database import get_db
-from ..documents import next_id, utcnow
-from ..realtime import manager
-from ..schemas import ProtoCreate, ProtocoloOut, ProtoUpdate, Status
-from ..security import require_permission
+from ...core.config import settings
+from ...core.security import require_permission
+from ...db.database import get_db
+from ...db.documents import next_id, utcnow
+from ...schemas import ProtoCreate, ProtocoloOut, ProtoUpdate, Status
+from ...services.realtime import manager
 
 router = APIRouter(prefix="/protocolos", tags=["Protocolos"])
 _TZ = ZoneInfo(settings.TIMEZONE)

@@ -1,11 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pymongo.errors import DuplicateKeyError
 
-from ..database import get_db
-from ..documents import next_id, utcnow
-from ..rbac import PERMISSIONS, PERMISSION_CODES
-from ..schemas import PermissionOut, RoleIn, RoleOut
-from ..security import require_permission
+from ...core.rbac import PERMISSIONS, PERMISSION_CODES
+from ...core.security import require_permission
+from ...db.database import get_db
+from ...db.documents import next_id, utcnow
+from ...schemas import PermissionOut, RoleIn, RoleOut
 
 router = APIRouter(prefix="/roles", tags=["Roles"])
 

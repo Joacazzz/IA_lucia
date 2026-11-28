@@ -2,10 +2,10 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..database import get_db
-from ..documents import next_id
-from ..schemas import AtendenteIn, AtendenteOut
-from ..security import require_permission
+from ...core.security import require_permission
+from ...db.database import get_db
+from ...db.documents import next_id
+from ...schemas import AtendenteIn, AtendenteOut
 
 router = APIRouter(prefix="/atendentes", tags=["Atendentes"])
 
