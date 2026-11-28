@@ -5,13 +5,17 @@ from fastapi import APIRouter, Depends, HTTPException
 from ..database import get_db
 from ..documents import next_id
 from ..schemas import AtendenteIn, AtendenteOut
-from ..security import get_current_user
+from ..security import require_permission
 
-router = APIRouter(prefix="/atendentes", tags=["Atendentes"], dependencies=[Depends(get_current_user)])
+router = APIRouter(prefix="/atendentes", tags=["Atendentes"])
 
 
 @router.get("", response_model=list[AtendenteOut])
-def listar(departamento: Optional[str] = None, db=Depends(get_db)):
+def listar(
+    departamento: Optional[str] = None,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("atendentes.read")),
+):
     filtro = {"ativo": True}
     if departamento:
         filtro["departamento_chave"] = departamento
@@ -19,7 +23,11 @@ def listar(departamento: Optional[str] = None, db=Depends(get_db)):
 
 
 @router.post("", status_code=201, response_model=AtendenteOut)
-def criar(body: AtendenteIn, db=Depends(get_db)):
+def criar(
+    body: AtendenteIn,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("atendentes.create")),
+):
     if db.atendentes.find_one({"email": body.email}, {"_id": 1}):
         raise HTTPException(400, "E-mail já cadastrado.")
     if not db.departamentos.find_one({"chave": body.departamento_chave}, {"_id": 1}):
@@ -36,7 +44,11 @@ def criar(body: AtendenteIn, db=Depends(get_db)):
 
 
 @router.delete("/{id}")
-def desativar(id: int, db=Depends(get_db)):
+def desativar(
+    id: int,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("atendentes.delete")),
+):
     a = db.atendentes.find_one({"id": id})
     if not a:
         raise HTTPException(404, "Atendente não encontrado.")

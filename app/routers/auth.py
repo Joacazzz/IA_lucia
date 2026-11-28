@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ..database import get_db
 from ..schemas import LoginIn, TrocarSenhaIn, UsuarioOut
-from ..security import create_token, get_current_user, hash_password, verify_password
+from ..security import create_token, get_current_user, hash_password, resolve_user, verify_password
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -14,6 +14,7 @@ def login(body: LoginIn, db=Depends(get_db)):
     user = db.usuarios.find_one({"email": body.email, "ativo": True})
     if not user or not verify_password(body.password, user["senha_hash"]):
         raise HTTPException(401, "E-mail ou senha incorretos.")
+    user = resolve_user(user, db)
     return {
         "access_token": create_token(user["email"], user["papel"]),
         "token_type": "bearer",

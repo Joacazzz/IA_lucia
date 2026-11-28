@@ -6,7 +6,7 @@ import { StatusBadge, STATUSES, deptoLabel, fmtDate, useDebounced } from "../uti
 
 const PAGE_SIZE = 25;
 
-export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged }) {
+export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged, permissions }) {
   const toast = useToast();
   const [fDepto, setFDepto] = useState("");
   const [fStatus, setFStatus] = useState("");
@@ -17,6 +17,8 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged 
   const [loading, setLoading] = useState(true);
   const [sel, setSel] = useState(null);
   const [novo, setNovo] = useState(false);
+  const canCreate = permissions.includes("protocolos.create");
+  const canUpdate = permissions.includes("protocolos.update");
 
   // Mudou filtro → volta para a primeira página.
   useEffect(() => { setPage(0); }, [fDepto, fStatus, q]);
@@ -58,7 +60,7 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged 
               <option value="">Todos os status</option>
               {STATUSES.map((s) => <option key={s}>{s}</option>)}
             </select>
-            <button className="btn btn-primary btn-sm" onClick={() => setNovo(true)}>+ Novo</button>
+            {canCreate && <button className="btn btn-primary btn-sm" onClick={() => setNovo(true)}>+ Novo</button>}
           </div>
         </div>
 
@@ -96,10 +98,10 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged 
       </div>
 
       {sel && (
-        <ModalDetalhe proto={sel} deptosByKey={deptosByKey} onClose={() => setSel(null)}
+        <ModalDetalhe proto={sel} deptosByKey={deptosByKey} canUpdate={canUpdate} onClose={() => setSel(null)}
                       onSaved={() => { setSel(null); onChanged(); }} />
       )}
-      {novo && (
+      {novo && canCreate && (
         <ModalNovo deptos={deptos} onClose={() => setNovo(false)}
                    onCreated={() => { setNovo(false); onChanged(); }} />
       )}
@@ -107,7 +109,7 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged 
   );
 }
 
-function ModalDetalhe({ proto, deptosByKey, onClose, onSaved }) {
+function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
   const toast = useToast();
   const [status, setStatus] = useState(proto.status);
   const [saving, setSaving] = useState(false);
@@ -133,7 +135,7 @@ function ModalDetalhe({ proto, deptosByKey, onClose, onSaved }) {
       onClose={onClose}
       footer={<>
         <button className="btn btn-ghost btn-sm" onClick={onClose}>Fechar</button>
-        <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>{saving ? "Salvando…" : "Salvar status"}</button>
+        {canUpdate && <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>{saving ? "Salvando…" : "Salvar status"}</button>}
       </>}
     >
       {row("Solicitante", proto.nome_solicitante)}
@@ -142,11 +144,11 @@ function ModalDetalhe({ proto, deptosByKey, onClose, onSaved }) {
       {row("Abertura", fmtDate(proto.criado_em))}
       {row("Atualização", fmtDate(proto.atualizado_em))}
       {row("Descrição", <span style={{ whiteSpace: "pre-wrap" }}>{proto.descricao}</span>)}
-      {row("Status", (
+      {row("Status", canUpdate ? (
         <select className="fs" value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: "auto" }}>
           {STATUSES.map((s) => <option key={s}>{s}</option>)}
         </select>
-      ))}
+      ) : proto.status)}
     </Modal>
   );
 }

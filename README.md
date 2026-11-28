@@ -97,6 +97,29 @@ Defina `ADMIN_EMAIL` e `ADMIN_PASSWORD` antes da primeira inicialização para
 escolher as credenciais do administrador inicial. Não compartilhe nem versione
 arquivos `.env` ou chaves secretas.
 
+## Controle de acesso (RBAC)
+
+O acesso é concedido pelas permissões da role associada ao usuário. As roles
+iniciais são `admin` e `atendente`: `admin` recebe as permissões do catálogo,
+enquanto `atendente` consulta o dashboard e consulta, cria e atualiza
+protocolos. As demais ações ficam negadas até que sejam atribuídas a uma role.
+
+O catálogo separa permissões por recurso e ação, por exemplo
+`protocolos.read`, `protocolos.create`, `protocolos.update`,
+`protocolos.delete`, `usuarios.create` e `atendentes.delete`. A API valida as
+permissões em cada endpoint; esconder uma opção no painel não substitui essa
+verificação.
+
+Usuários têm uma role (`papel`) e um setor (`departamento_chave`). O setor
+`dev` é criado junto com `ti`. A consulta de roles e do catálogo está em
+`GET /roles` e `GET /roles/permissoes`; a criação fica em `POST /roles`.
+Mesmo com a permissão `roles.create`, a API só aceita criar roles de usuários
+ativos dos setores `ti` ou `dev`. Um administrador inicial sem setor não pode
+criar roles: use `POST /usuarios` para cadastrar um usuário administrativo no
+setor de TI ou Dev e faça login com essa conta.
+
+Usuários e roles podem ser cadastrados também nas respectivas telas do painel.
+
 ### Importar dados do antigo SQLite
 
 Se já houver dados em `lucia.db`, faça a importação **antes de iniciar a API

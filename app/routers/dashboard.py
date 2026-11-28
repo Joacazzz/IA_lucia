@@ -6,14 +6,17 @@ from fastapi import APIRouter, Depends
 from ..config import settings
 from ..database import get_db
 from ..schemas import DiaTotal, ResumoOut
-from ..security import get_current_user
+from ..security import require_permission
 
-router = APIRouter(prefix="/dashboard", tags=["Dashboard"], dependencies=[Depends(get_current_user)])
+router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 _TZ = ZoneInfo(settings.TIMEZONE)
 
 
 @router.get("/resumo", response_model=ResumoOut)
-def resumo(db=Depends(get_db)):
+def resumo(
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("dashboard.read")),
+):
     """Retorna em uma requisição os totais necessários para o dashboard."""
     status_resultado = db.protocolos.aggregate([
         {"$group": {"_id": "$status", "total": {"$sum": 1}}},

@@ -16,7 +16,7 @@ def test_login_e_rotas_protegidas(client, auth):
 
 def test_departamentos_seed(client, auth):
     r = client.get("/departamentos", headers=auth)
-    assert r.status_code == 200 and len(r.json()) == 8
+    assert r.status_code == 200 and len(r.json()) == 9
 
 
 def test_criar_protocolo_e_data_com_fuso(client, auth):

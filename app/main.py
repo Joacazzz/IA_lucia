@@ -1,14 +1,15 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
 from .config import settings
+from .database import get_db
 from .realtime import manager
-from .routers import atendentes, auth, dashboard, departamentos, protocolos, usuarios
-from .security import decode_token
+from .routers import atendentes, auth, dashboard, departamentos, protocolos, roles, usuarios
+from .security import decode_token, resolve_user
 from .seed import init_db
 
 logging.basicConfig(level=logging.INFO)
@@ -31,7 +32,7 @@ app.add_middleware(
     expose_headers=["X-Total-Count"],
 )
 
-for r in (auth, departamentos, protocolos, atendentes, usuarios, dashboard):
+for r in (auth, departamentos, protocolos, atendentes, usuarios, dashboard, roles):
     app.include_router(r.router)
 
 
@@ -46,9 +47,14 @@ def health():
 
 
 @app.websocket("/ws")
-async def ws_endpoint(ws: WebSocket, token: str = ""):
-    if not decode_token(token):
+async def ws_endpoint(ws: WebSocket, token: str = "", db=Depends(get_db)):
+    payload = decode_token(token)
+    user = db.usuarios.find_one({"email": payload.get("sub"), "ativo": True}) if payload else None
+    if not user:
         await ws.close(code=4401)  # não autenticado
+        return
+    if "protocolos.read" not in resolve_user(user, db).get("permissoes", []):
+        await ws.close(code=4403)
         return
     await manager.connect(ws)
     try:

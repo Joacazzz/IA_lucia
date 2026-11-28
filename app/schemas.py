@@ -39,13 +39,39 @@ class UsuarioOut(ORM):
     nome: str
     email: str
     papel: str
+    papel_nome: str = ""
+    departamento_chave: Optional[str] = None
+    permissoes: list[str] = Field(default_factory=list)
 
 
 class UsuarioIn(BaseModel):
     nome: str
     email: str
     senha: str = Field(min_length=8, max_length=72)
-    papel: Literal["admin", "atendente"] = "atendente"
+    papel: str = Field(default="atendente", min_length=2, max_length=40)
+    departamento_chave: Optional[str] = None
+
+
+class PermissionOut(BaseModel):
+    codigo: str
+    descricao: str
+
+
+class RoleIn(BaseModel):
+    chave: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,39}$")
+    nome: str = Field(min_length=2, max_length=80)
+    descricao: str = Field(default="", max_length=300)
+    permissoes: list[str] = Field(default_factory=list, max_length=50)
+
+
+class RoleOut(ORM):
+    id: int
+    chave: str
+    nome: str
+    descricao: str = ""
+    permissoes: list[str]
+    ativo: bool
+    sistema: bool = False
 
 
 # ── Departamentos ──
