@@ -212,6 +212,104 @@ def test_usuario_sem_setor_nao_consulta_protocolos(client, auth):
     assert response.headers["X-Total-Count"] == "0"
 
 
+def test_atribuicao_de_protocolos_e_filtro_meus_protocolos(client, auth):
+    titular = criar_usuario(
+        client,
+        auth,
+        "atendente-titular@example.com",
+        papel="atendente",
+        setor="rh",
+    )
+    outro_usuario = criar_usuario(
+        client,
+        auth,
+        "atendente-outro@example.com",
+        papel="atendente",
+        setor="rh",
+    )
+    titular_response = client.post(
+        "/atendentes",
+        headers=auth,
+        json={
+            "nome": "Atendente Titular",
+            "email": "atendente-titular@example.com",
+            "departamento_chave": "rh",
+        },
+    )
+    outro_response = client.post(
+        "/atendentes",
+        headers=auth,
+        json={
+            "nome": "Outro Atendente",
+            "email": "atendente-outro@example.com",
+            "departamento_chave": "rh",
+        },
+    )
+    juridico_response = client.post(
+        "/atendentes",
+        headers=auth,
+        json={
+            "nome": "Atendente Jurídico",
+            "email": "atendente-juridico@example.com",
+            "departamento_chave": "juridico",
+        },
+    )
+    assert titular_response.status_code == outro_response.status_code == 201
+    assert juridico_response.status_code == 201
+    titular_id = titular_response.json()["id"]
+
+    protocolo = client.post(
+        "/protocolos",
+        headers=auth,
+        json={
+            "departamento_chave": "rh",
+            "nome_solicitante": "Solicitante",
+            "descricao": "Protocolo para atribuição",
+        },
+    ).json()
+    disponiveis = client.get(
+        "/protocolos/atendentes-disponiveis?departamento=rh",
+        headers=titular,
+    )
+    assert disponiveis.status_code == 200
+    assert {item["id"] for item in disponiveis.json()} >= {titular_id}
+    assert client.get(
+        "/protocolos/atendentes-disponiveis?departamento=juridico",
+        headers=titular,
+    ).status_code == 403
+
+    atribuicao_invalida = client.patch(
+        f"/protocolos/{protocolo['numero']}",
+        headers=auth,
+        json={"assigned_atendente_id": juridico_response.json()["id"]},
+    )
+    assert atribuicao_invalida.status_code == 400
+
+    atribuicao = client.patch(
+        f"/protocolos/{protocolo['numero']}",
+        headers=auth,
+        json={"assigned_atendente_id": titular_id},
+    )
+    assert atribuicao.status_code == 200
+    assert atribuicao.json()["assigned_atendente_id"] == titular_id
+    assert atribuicao.json()["assigned_atendente_nome"] == "Atendente Titular"
+    assert [
+        item["numero"]
+        for item in client.get("/protocolos?meus=true", headers=titular).json()
+    ] == [protocolo["numero"]]
+    assert client.get("/protocolos?meus=true", headers=outro_usuario).json() == []
+
+    desatribuicao = client.patch(
+        f"/protocolos/{protocolo['numero']}",
+        headers=auth,
+        json={"assigned_atendente_id": None},
+    )
+    assert desatribuicao.status_code == 200
+    assert desatribuicao.json()["assigned_atendente_id"] is None
+    assert desatribuicao.json()["assigned_atendente_nome"] is None
+    assert client.get("/protocolos?meus=true", headers=titular).json() == []
+
+
 def test_exclusao_registra_auditoria_sem_dados_pessoais(client, auth):
     protocolo = client.post(
         "/protocolos",

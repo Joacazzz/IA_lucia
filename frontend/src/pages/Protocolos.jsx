@@ -10,6 +10,7 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
   const toast = useToast();
   const [fDepto, setFDepto] = useState("");
   const [fStatus, setFStatus] = useState("");
+  const [meus, setMeus] = useState(false);
   const [busca, setBusca] = useState("");
   const q = useDebounced(busca.trim(), 350);
   const [page, setPage] = useState(0);
@@ -21,13 +22,14 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
   const canUpdate = permissions.includes("protocolos.update");
 
   // Mudou filtro → volta para a primeira página.
-  useEffect(() => { setPage(0); }, [fDepto, fStatus, q]);
+  useEffect(() => { setPage(0); }, [fDepto, fStatus, q, meus]);
 
   useEffect(() => {
     const ctrl = new AbortController();
     const params = new URLSearchParams({ limit: PAGE_SIZE, offset: page * PAGE_SIZE });
     if (fDepto) params.set("departamento", fDepto);
     if (fStatus) params.set("status", fStatus);
+    if (meus) params.set("meus", "true");
     if (q) params.set("q", q);
     setLoading(true);
     api.list(`/protocolos?${params}`, { signal: ctrl.signal })
@@ -38,7 +40,7 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
         setLoading(false);
       });
     return () => ctrl.abort();
-  }, [fDepto, fStatus, q, page, refreshKey, toast]);
+  }, [fDepto, fStatus, meus, q, page, refreshKey, toast]);
 
   const pages = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
 
@@ -47,10 +49,13 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
       <div className="card">
         <div className="card-hd">
           <div>
-            <div className="card-title">Protocolos</div>
+            <div className="card-title">{meus ? "Meus protocolos" : "Protocolos"}</div>
             <div className="card-sub">{data.total} registro(s)</div>
           </div>
           <div className="filters">
+            <button className={`btn btn-sm ${meus ? "btn-primary" : "btn-ghost"}`} onClick={() => setMeus((value) => !value)}>
+              {meus ? "Ver todos" : "Meus protocolos"}
+            </button>
             <input className="input" placeholder="Buscar nome ou nº…" value={busca} onChange={(e) => setBusca(e.target.value)} />
             <select className="select" value={fDepto} onChange={(e) => setFDepto(e.target.value)}>
               <option value="">Todos os deptos</option>
@@ -70,13 +75,14 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
           <div className="empty"><div className="empty-icon">📋</div><div className="empty-text">Nenhum protocolo encontrado</div></div>
         ) : (
           <table style={{ opacity: loading ? 0.6 : 1 }}>
-            <thead><tr><th>Número</th><th>Solicitante</th><th>Departamento</th><th>Status</th><th>Data</th><th></th></tr></thead>
+            <thead><tr><th>Número</th><th>Solicitante</th><th>Departamento</th><th>Atendente</th><th>Status</th><th>Data</th><th></th></tr></thead>
             <tbody>
               {data.items.map((p) => (
                 <tr key={p.numero}>
                   <td><span className="mono">{p.numero}</span></td>
                   <td style={{ color: "var(--t)" }}>{p.nome_solicitante}</td>
                   <td><span className="depto-tag">{deptoLabel(deptosByKey, p.departamento_chave)}</span></td>
+                  <td>{p.assigned_atendente_nome || "—"}</td>
                   <td><StatusBadge status={p.status} /></td>
                   <td>{fmtDate(p.criado_em)}</td>
                   <td><button className="btn btn-ghost btn-sm" onClick={() => setSel(p)}>Ver</button></td>
@@ -112,14 +118,28 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
 function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
   const toast = useToast();
   const [status, setStatus] = useState(proto.status);
+  const [atendenteId, setAtendenteId] = useState(String(proto.assigned_atendente_id ?? ""));
+  const [atendentes, setAtendentes] = useState([]);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    if (!canUpdate) return;
+    api.get(`/protocolos/atendentes-disponiveis?departamento=${encodeURIComponent(proto.departamento_chave)}`)
+      .then(setAtendentes)
+      .catch((e) => toast(e.message, "error"));
+  }, [canUpdate, proto.departamento_chave, toast]);
+
   async function salvar() {
-    if (status === proto.status) return onClose();
+    const body = {};
+    if (status !== proto.status) body.status = status;
+    if (atendenteId !== String(proto.assigned_atendente_id ?? "")) {
+      body.assigned_atendente_id = atendenteId ? Number(atendenteId) : null;
+    }
+    if (!Object.keys(body).length) return onClose();
     setSaving(true);
     try {
-      await api.patch(`/protocolos/${proto.numero}`, { status });
-      toast("Status atualizado");
+      await api.patch(`/protocolos/${proto.numero}`, body);
+      toast("Protocolo atualizado");
       onSaved();
     } catch (e) {
       toast(e.message, "error");
@@ -135,7 +155,7 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
       onClose={onClose}
       footer={<>
         <button className="btn btn-ghost btn-sm" onClick={onClose}>Fechar</button>
-        {canUpdate && <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>{saving ? "Salvando…" : "Salvar status"}</button>}
+        {canUpdate && <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>{saving ? "Salvando…" : "Salvar alterações"}</button>}
       </>}
     >
       {row("Solicitante", proto.nome_solicitante)}
@@ -144,6 +164,15 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
       {row("Abertura", fmtDate(proto.criado_em))}
       {row("Atualização", fmtDate(proto.atualizado_em))}
       {row("Descrição", <span style={{ whiteSpace: "pre-wrap" }}>{proto.descricao}</span>)}
+      {row("Atendente", canUpdate ? (
+        <select className="fs" value={atendenteId} onChange={(e) => setAtendenteId(e.target.value)} style={{ width: "auto" }}>
+          <option value="">Sem atribuição</option>
+          {proto.assigned_atendente_id && !atendentes.some((a) => a.id === proto.assigned_atendente_id) && (
+            <option value={proto.assigned_atendente_id}>{proto.assigned_atendente_nome || "Atendente atual (inativo)"}</option>
+          )}
+          {atendentes.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}
+        </select>
+      ) : proto.assigned_atendente_nome || "—")}
       {row("Status", canUpdate ? (
         <select className="fs" value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: "auto" }}>
           {STATUSES.map((s) => <option key={s}>{s}</option>)}

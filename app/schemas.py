@@ -117,6 +117,7 @@ class ProtoCreate(BaseModel):
 class ProtoUpdate(BaseModel):
     status: Optional[Status] = None
     descricao: Optional[str] = Field(default=None, max_length=10_000)
+    assigned_atendente_id: Optional[int] = None
 
 
 class ProtocoloOut(ORM):
@@ -126,6 +127,8 @@ class ProtocoloOut(ORM):
     nome_solicitante: str
     contato: Optional[str] = None
     descricao: Optional[str] = None
+    assigned_atendente_id: Optional[int] = None
+    assigned_atendente_nome: Optional[str] = None
     status: str
     criado_em: UtcDateTime
     atualizado_em: UtcDateTime

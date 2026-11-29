@@ -158,6 +158,11 @@ rotas de detalhe e as notificações WebSocket aplicam o mesmo escopo. A API
 limita tentativas de login a cinco por combinação de IP e e-mail em uma janela
 de 15 minutos. E-mails são validados e normalizados para minúsculas.
 
+Protocolos podem ser atribuídos a atendentes ativos do mesmo setor por usuários
+com `protocolos.update`. O painel oferece o filtro “Meus protocolos”; ele
+identifica o atendente pelo mesmo e-mail da conta autenticada. Sem cadastro de
+atendente com esse e-mail, a lista pessoal fica vazia.
+
 O WebSocket é autenticado por tickets de uso único, válidos por 60 segundos:
 o painel os solicita em `POST /auth/ws-ticket` e os utiliza ao abrir `/ws`.
 Exclusões de protocolos mantêm a remoção, mas geram um registro em `audit_logs`
