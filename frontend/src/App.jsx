@@ -38,6 +38,9 @@ export default function App() {
     (permission) => user?.permissoes?.includes(permission) ?? false,
     [user?.permissoes],
   );
+  const reloadDeptos = useCallback(() => {
+    api.get("/departamentos").then(setDeptos).catch((e) => toast(e.message, "error"));
+  }, [toast]);
 
   const logout = useCallback(() => {
     session.clear();
@@ -69,8 +72,8 @@ export default function App() {
   // Departamentos mudam raramente: uma busca por sessão.
   useEffect(() => {
     if (!token || !can("departamentos.read")) return;
-    api.get("/departamentos").then(setDeptos).catch((e) => toast(e.message, "error"));
-  }, [token, toast, can]);
+    reloadDeptos();
+  }, [token, can, reloadDeptos]);
 
   const deptosByKey = useMemo(() => Object.fromEntries(deptos.map((d) => [d.chave, d])), [deptos]);
 
@@ -168,7 +171,7 @@ export default function App() {
           </Suspense>
             {page === "protocolos" && can("protocolos.read") && <Protocolos deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} onChanged={bump} permissions={user?.permissoes || []} />}
             {page === "atendentes" && can("atendentes.read") && <Atendentes deptos={deptos} deptosByKey={deptosByKey} canCreate={can("atendentes.create")} canDelete={can("atendentes.delete")} />}
-            {page === "departamentos" && can("departamentos.read") && <Departamentos deptos={deptos} />}
+            {page === "departamentos" && can("departamentos.read") && <Departamentos deptos={deptos} canUpdate={can("departamentos.update")} onUpdated={reloadDeptos} />}
             {page === "roles" && canManageRoles && <Roles />}
             {page === "usuarios" && can("usuarios.read") && <Usuarios deptos={deptos} />}
             {page === "notificacoes" && <Notificacoes notifs={notifs} clear={() => setNotifs([])} />}

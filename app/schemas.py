@@ -103,7 +103,12 @@ class DepartamentoOut(ORM):
     email: Optional[str] = None
     horario: Optional[str] = None
     descricao: Optional[str] = None
+    sla_horas: Optional[int] = None
     ativo: bool
+
+
+class DepartamentoUpdate(BaseModel):
+    sla_horas: Optional[int] = Field(default=None, ge=1, le=8760)
 
 
 # ── Protocolos ──
@@ -129,9 +134,32 @@ class ProtocoloOut(ORM):
     descricao: Optional[str] = None
     assigned_atendente_id: Optional[int] = None
     assigned_atendente_nome: Optional[str] = None
+    sla_horas: Optional[int] = None
+    sla_due_at: Optional[UtcDateTime] = None
+    resolvido_em: Optional[UtcDateTime] = None
     status: str
     criado_em: UtcDateTime
     atualizado_em: UtcDateTime
+
+
+class ProtocoloComentarioIn(BaseModel):
+    comentario: str = Field(min_length=1, max_length=5000)
+
+    @field_validator("comentario")
+    @classmethod
+    def strip_comentario(cls, value):
+        return value.strip()
+
+
+class ProtocoloHistoricoOut(ORM):
+    id: int
+    event: str
+    details: dict[str, str | int | None] = Field(default_factory=dict)
+    comentario: Optional[str] = None
+    actor_id: int
+    actor_nome: str
+    actor_role: str
+    created_at: UtcDateTime
 
 
 # ── Atendentes ──
@@ -166,3 +194,7 @@ class ResumoOut(BaseModel):
     por_departamento: dict[str, int]
     ultimos_7_dias: list[DiaTotal]
     recentes: list[ProtocoloOut]
+    atrasados: int
+    atrasados_por_departamento: dict[str, int]
+    tempo_medio_resolucao_horas: Optional[float] = None
+    tempo_medio_por_departamento_horas: dict[str, float] = Field(default_factory=dict)

@@ -75,7 +75,7 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
           <div className="empty"><div className="empty-icon">📋</div><div className="empty-text">Nenhum protocolo encontrado</div></div>
         ) : (
           <table style={{ opacity: loading ? 0.6 : 1 }}>
-            <thead><tr><th>Número</th><th>Solicitante</th><th>Departamento</th><th>Atendente</th><th>Status</th><th>Data</th><th></th></tr></thead>
+            <thead><tr><th>Número</th><th>Solicitante</th><th>Departamento</th><th>Atendente</th><th>Status</th><th>SLA</th><th>Data</th><th></th></tr></thead>
             <tbody>
               {data.items.map((p) => (
                 <tr key={p.numero}>
@@ -84,6 +84,13 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
                   <td><span className="depto-tag">{deptoLabel(deptosByKey, p.departamento_chave)}</span></td>
                   <td>{p.assigned_atendente_nome || "—"}</td>
                   <td><StatusBadge status={p.status} /></td>
+                  <td>{p.sla_due_at ? (
+                    ["Resolvido", "Cancelado"].includes(p.status) ? "Encerrado" : (
+                      new Date(p.sla_due_at) < new Date()
+                        ? <span className="sla-late">Atrasado</span>
+                        : fmtDate(p.sla_due_at)
+                    )
+                  ) : "—"}</td>
                   <td>{fmtDate(p.criado_em)}</td>
                   <td><button className="btn btn-ghost btn-sm" onClick={() => setSel(p)}>Ver</button></td>
                 </tr>
@@ -120,6 +127,9 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
   const [status, setStatus] = useState(proto.status);
   const [atendenteId, setAtendenteId] = useState(String(proto.assigned_atendente_id ?? ""));
   const [atendentes, setAtendentes] = useState([]);
+  const [historico, setHistorico] = useState([]);
+  const [comentario, setComentario] = useState("");
+  const [historyKey, setHistoryKey] = useState(0);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -129,6 +139,27 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
       .catch((e) => toast(e.message, "error"));
   }, [canUpdate, proto.departamento_chave, toast]);
 
+  useEffect(() => {
+    api.get(`/protocolos/${proto.numero}/historico`)
+      .then(setHistorico)
+      .catch((e) => toast(e.message, "error"));
+  }, [proto.numero, historyKey, toast]);
+
+  async function adicionarComentario() {
+    if (!comentario.trim()) return;
+    setSaving(true);
+    try {
+      await api.post(`/protocolos/${proto.numero}/comentarios`, { comentario });
+      setComentario("");
+      setHistoryKey((key) => key + 1);
+      toast("Comentário interno adicionado");
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function salvar() {
     const body = {};
     if (status !== proto.status) body.status = status;
@@ -136,6 +167,7 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
       body.assigned_atendente_id = atendenteId ? Number(atendenteId) : null;
     }
     if (!Object.keys(body).length) return onClose();
+    if (body.status === "Cancelado" && !window.confirm("Cancelar este protocolo? O histórico será mantido.")) return;
     setSaving(true);
     try {
       await api.patch(`/protocolos/${proto.numero}`, body);
@@ -148,6 +180,14 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
   }
 
   const row = (k, v) => <div className="detail-row"><span className="dk">{k}</span><span className="dv">{v}</span></div>;
+  const eventLabels = {
+    created: "Protocolo criado",
+    status_changed: "Status alterado",
+    description_updated: "Descrição atualizada",
+    assigned: "Atendente atribuído",
+    unassigned: "Atendente removido",
+    comment: "Comentário interno",
+  };
 
   return (
     <Modal
@@ -178,6 +218,44 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
           {STATUSES.map((s) => <option key={s}>{s}</option>)}
         </select>
       ) : proto.status)}
+      <section className="protocol-history">
+        <div className="card-title">Histórico e comentários internos</div>
+        {canUpdate && (
+          <div className="protocol-comment-form">
+            <textarea
+              className="ft"
+              maxLength={5000}
+              placeholder="Adicionar comentário interno…"
+              value={comentario}
+              onChange={(event) => setComentario(event.target.value)}
+            />
+            <button className="btn btn-primary btn-sm" onClick={adicionarComentario} disabled={saving || !comentario.trim()}>
+              Adicionar comentário
+            </button>
+          </div>
+        )}
+        {historico.length === 0 ? (
+          <div className="empty-text">Nenhum registro no histórico.</div>
+        ) : (
+          <div className="protocol-history-list">
+            {historico.map((item) => (
+              <article className="protocol-history-item" key={item.id}>
+                <div className="protocol-history-head">
+                  <strong>{eventLabels[item.event] || item.event}</strong>
+                  <span>{fmtDate(item.created_at)}</span>
+                </div>
+                <div className="protocol-history-meta">{item.actor_nome} · {item.actor_role}</div>
+                {item.comentario && <p className="protocol-comment">{item.comentario}</p>}
+                {Object.keys(item.details || {}).length > 0 && (
+                  <div className="protocol-history-meta">
+                    {Object.entries(item.details).map(([key, value]) => `${key}: ${value ?? "—"}`).join(" · ")}
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
     </Modal>
   );
 }

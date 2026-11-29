@@ -10,7 +10,15 @@ from ...core.config import settings
 from ...core.security import require_permission
 from ...db.database import get_db
 from ...db.documents import next_id, utcnow
-from ...schemas import AtendenteOut, ProtoCreate, ProtocoloOut, ProtoUpdate, Status
+from ...schemas import (
+    AtendenteOut,
+    ProtoCreate,
+    ProtocoloComentarioIn,
+    ProtocoloHistoricoOut,
+    ProtocoloOut,
+    ProtoUpdate,
+    Status,
+)
 from ...services.realtime import manager
 
 router = APIRouter(prefix="/protocolos", tags=["Protocolos"])
@@ -19,6 +27,28 @@ _TZ = ZoneInfo(settings.TIMEZONE)
 
 def _agora() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def _registrar_historico(
+    db,
+    protocolo: dict,
+    usuario: dict,
+    event: str,
+    details: dict | None = None,
+    comentario: str | None = None,
+) -> None:
+    db.protocolo_historico.insert_one({
+        "id": next_id("protocolo_historico"),
+        "protocol_id": protocolo["id"],
+        "numero": protocolo["numero"],
+        "event": event,
+        "details": details or {},
+        "comentario": comentario,
+        "actor_id": usuario["id"],
+        "actor_nome": usuario["nome"],
+        "actor_role": usuario["papel"],
+        "created_at": utcnow(),
+    })
 
 
 @router.get("", response_model=list[ProtocoloOut])
@@ -129,7 +159,17 @@ def criar(
         "criado_em": agora,
         "atualizado_em": agora,
     }
+    if depto.get("sla_horas") is not None:
+        p["sla_horas"] = depto["sla_horas"]
+        p["sla_due_at"] = agora + dt.timedelta(hours=depto["sla_horas"])
     db.protocolos.insert_one(p)
+    _registrar_historico(
+        db,
+        p,
+        _user,
+        "created",
+        {"status": "Aberto"},
+    )
 
     background.add_task(manager.broadcast, {
         "tipo": "novo_protocolo",
@@ -154,10 +194,24 @@ def atualizar(
         raise HTTPException(404, "Protocolo não encontrado.")
     campos = body.model_dump(exclude_unset=True)
     atualizacao = {}
-    if campos.get("status"):
+    historicos = []
+    if campos.get("status") and campos["status"] != p["status"]:
         atualizacao["status"] = campos["status"]
-    if campos.get("descricao"):
+        historicos.append((
+            "status_changed",
+            {"de": p["status"], "para": campos["status"]},
+        ))
+        if campos["status"] == "Resolvido":
+            atualizacao["resolvido_em"] = utcnow()
+        else:
+            atualizacao["resolvido_em"] = None
+        if campos["status"] == "Cancelado":
+            atualizacao["cancelado_em"] = utcnow()
+        elif p["status"] == "Cancelado":
+            atualizacao["cancelado_em"] = None
+    if campos.get("descricao") and campos["descricao"] != p.get("descricao"):
         atualizacao["descricao"] = campos["descricao"]
+        historicos.append(("description_updated", {}))
 
     desassociar = (
         "assigned_atendente_id" in campos
@@ -171,24 +225,51 @@ def atualizar(
         })
         if not atendente:
             raise HTTPException(400, "Atendente inválido, inativo ou de outro setor.")
-        atualizacao["assigned_atendente_id"] = atendente["id"]
-        atualizacao["assigned_atendente_nome"] = atendente["nome"]
+        if atendente["id"] != p.get("assigned_atendente_id"):
+            atualizacao["assigned_atendente_id"] = atendente["id"]
+            atualizacao["assigned_atendente_nome"] = atendente["nome"]
+            historicos.append((
+                "assigned",
+                {
+                    "de": p.get("assigned_atendente_nome"),
+                    "para": atendente["nome"],
+                },
+            ))
     elif desassociar:
-        atualizacao["assigned_atendente_id"] = None
+        if p.get("assigned_atendente_id") is not None:
+            atualizacao["assigned_atendente_id"] = None
+            historicos.append((
+                "unassigned",
+                {"de": p.get("assigned_atendente_nome")},
+            ))
 
     if atualizacao:
-        atualizacao["atualizado_em"] = utcnow()
+        agora = utcnow()
+        atualizacao["atualizado_em"] = agora
+        if atualizacao.get("resolvido_em") is None:
+            atualizacao.pop("resolvido_em", None)
+        if atualizacao.get("cancelado_em") is None:
+            atualizacao.pop("cancelado_em", None)
         update = {"$set": atualizacao}
-        if desassociar:
-            update["$unset"] = {"assigned_atendente_nome": ""}
+        unset = {}
+        if desassociar and "assigned_atendente_id" in atualizacao:
+            unset["assigned_atendente_nome"] = ""
+        if campos.get("status") and campos["status"] != "Resolvido":
+            unset["resolvido_em"] = ""
+        if campos.get("status") and campos["status"] != "Cancelado":
+            unset["cancelado_em"] = ""
+        if unset:
+            update["$unset"] = unset
         db.protocolos.update_one({"id": p["id"]}, update)
         p.update(atualizacao)
-        if desassociar:
-            p.pop("assigned_atendente_nome", None)
+        for field in unset:
+            p.pop(field, None)
+        for event, details in historicos:
+            _registrar_historico(db, p, _user, event, details)
 
     background.add_task(manager.broadcast, {
-        "tipo": "status_atualizado",
-        "mensagem": f"Protocolo {p['numero']} → {p['status']}",
+        "tipo": "protocolo_atualizado",
+        "mensagem": f"Protocolo {p['numero']} atualizado",
         "protocolo": p["numero"],
         "status": p["status"],
         "departamento": p["departamento_chave"],
@@ -197,23 +278,51 @@ def atualizar(
     return p
 
 
-@router.delete("/{numero}")
-def deletar(
+@router.get(
+    "/{numero}/historico",
+    response_model=list[ProtocoloHistoricoOut],
+)
+def historico(
     numero: str,
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.delete")),
+    _user: dict = Depends(require_permission("protocolos.read")),
 ):
     p = db.protocolos.find_one(protocol_filter(_user, {"numero": numero}))
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
-    db.audit_logs.insert_one({
-        "entity": "protocolo",
-        "entity_id": p["id"],
-        "protocol_number": p["numero"],
-        "action": "deleted",
-        "actor_id": _user["id"],
-        "actor_role": _user["papel"],
-        "created_at": utcnow(),
-    })
-    db.protocolos.delete_one({"id": p["id"]})
-    return {"mensagem": f"Protocolo {numero} removido."}
+    return list(
+        db.protocolo_historico.find(
+            {"protocol_id": p["id"]},
+            {"_id": 0},
+        )
+        .sort([("created_at", -1), ("id", -1)])
+        .skip(offset)
+        .limit(limit)
+    )
+
+
+@router.post(
+    "/{numero}/comentarios",
+    status_code=201,
+    response_model=ProtocoloHistoricoOut,
+)
+def comentar(
+    numero: str,
+    body: ProtocoloComentarioIn,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("protocolos.update")),
+):
+    p = db.protocolos.find_one(protocol_filter(_user, {"numero": numero}))
+    if not p:
+        raise HTTPException(404, "Protocolo não encontrado.")
+    comentario = body.comentario.strip()
+    if not comentario:
+        raise HTTPException(422, "O comentário não pode estar vazio.")
+    _registrar_historico(db, p, _user, "comment", comentario=comentario)
+    return db.protocolo_historico.find_one(
+        {"protocol_id": p["id"], "event": "comment", "actor_id": _user["id"]},
+        {"_id": 0},
+        sort=[("created_at", -1), ("id", -1)],
+    )

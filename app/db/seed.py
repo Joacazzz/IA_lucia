@@ -33,11 +33,14 @@ def init_db() -> None:
     db.login_attempts.create_index("expires_at", expireAfterSeconds=0)
     db.ws_tickets.create_index("expires_at", expireAfterSeconds=0)
     db.audit_logs.create_index([("created_at", -1)])
+    db.protocolo_historico.create_index([("protocol_id", 1), ("created_at", -1)])
+    db.protocolo_historico.create_index("id", unique=True)
     for collection in ("usuarios", "departamentos", "protocolos", "atendentes"):
         db[collection].create_index("id", unique=True)
     db.roles.create_index("id", unique=True)
     db.protocolos.create_index([("criado_em", -1), ("id", -1)])
     db.protocolos.create_index([("status", 1), ("criado_em", -1)])
+    db.protocolos.create_index([("status", 1), ("sla_due_at", 1)])
     db.atendentes.create_index("departamento_chave")
 
     _seed_departamentos()
@@ -63,8 +66,14 @@ def _seed_departamentos() -> None:
 
 
 def _seed_roles() -> None:
+    db.roles.update_many({}, {"$pull": {"permissoes": "protocolos.delete"}})
     for chave, defaults in ROLE_DEFAULTS.items():
         if db.roles.find_one({"chave": chave}, {"_id": 1}):
+            if chave == "admin":
+                db.roles.update_one(
+                    {"chave": chave, "sistema": True},
+                    {"$addToSet": {"permissoes": "departamentos.update"}},
+                )
             continue
         db.roles.insert_one({
             "id": next_id("roles"),

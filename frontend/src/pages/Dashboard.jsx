@@ -76,6 +76,15 @@ export default function Dashboard({ deptos, deptosByKey, refreshKey }) {
     { label: "Abertos", val: cnt("Aberto"), color: "var(--amb)", sub: "aguardando atendimento" },
     { label: "Em andamento", val: cnt("Em andamento"), color: "var(--pur)", sub: "sendo processados" },
     { label: "Resolvidos", val: cnt("Resolvido"), color: "var(--grn)", sub: "concluídos" },
+    { label: "SLA atrasados", val: resumo.atrasados, color: "var(--red)", sub: "protocolos ativos fora do prazo" },
+    {
+      label: "Tempo médio de resolução",
+      val: resumo.tempo_medio_resolucao_horas == null
+        ? "—"
+        : `${resumo.tempo_medio_resolucao_horas.toLocaleString("pt-BR")} h`,
+      color: "var(--acc)",
+      sub: "protocolos resolvidos",
+    },
   ];
 
   return (
@@ -111,6 +120,28 @@ export default function Dashboard({ deptos, deptosByKey, refreshKey }) {
           <div className="card-hd"><div className="card-title">Tendência — últimos 7 dias</div></div>
           <div className="chart-wrap"><ChartWidget type="line" data={line} options={LINE_OPTS} height={160} /></div>
         </div>
+      </div>
+
+      <div className="card" style={{ marginBottom: 14 }}>
+        <div className="card-hd"><div className="card-title">SLA por departamento</div></div>
+        <table>
+          <thead><tr><th>Departamento</th><th>Atrasados</th><th>Tempo médio de resolução</th></tr></thead>
+          <tbody>
+            {deptos.map((depto) => (
+              <tr key={depto.chave}>
+                <td>{depto.nome}</td>
+                <td style={{ color: resumo.atrasados_por_departamento[depto.chave] ? "var(--red)" : "var(--t2)" }}>
+                  {resumo.atrasados_por_departamento[depto.chave] || 0}
+                </td>
+                <td>
+                  {resumo.tempo_medio_por_departamento_horas[depto.chave] == null
+                    ? "—"
+                    : `${resumo.tempo_medio_por_departamento_horas[depto.chave].toLocaleString("pt-BR")} h`}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
 
       <div className="card">

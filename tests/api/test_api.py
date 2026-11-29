@@ -1,3 +1,5 @@
+import datetime as dt
+
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
@@ -48,6 +50,49 @@ def test_departamentos_seed(client, auth):
     assert r.status_code == 200 and len(r.json()) == 9
 
 
+def test_sla_por_departamento_e_permissao_de_configuracao(client, auth):
+    atualizado = client.patch(
+        "/departamentos/rh",
+        headers=auth,
+        json={"sla_horas": 24},
+    )
+    assert atualizado.status_code == 200
+    assert atualizado.json()["sla_horas"] == 24
+
+    protocolo = novo(client, auth).json()
+    assert protocolo["sla_horas"] == 24
+    assert protocolo["sla_due_at"]
+
+    usuario = client.post(
+        "/usuarios",
+        headers=auth,
+        json={
+            "nome": "Atendente",
+            "email": "sla-atendente@example.com",
+            "senha": "senha-segura-123",
+            "papel": "atendente",
+            "departamento_chave": "rh",
+        },
+    )
+    assert usuario.status_code == 201
+    token = client.post(
+        "/auth/login",
+        json={"email": "sla-atendente@example.com", "password": "senha-segura-123"},
+    ).json()["access_token"]
+    atendente_headers = {"Authorization": f"******"}
+    atendente_headers = {"Authorization": "Bearer " + token}
+    assert client.patch(
+        "/departamentos/rh",
+        headers=atendente_headers,
+        json={"sla_horas": 48},
+    ).status_code == 403
+    assert client.patch(
+        "/departamentos/rh",
+        headers=auth,
+        json={"sla_horas": None},
+    ).json()["sla_horas"] is None
+
+
 def test_criar_protocolo_e_data_com_fuso(client, auth):
     r = novo(client, auth)
     assert r.status_code == 201
@@ -57,12 +102,20 @@ def test_criar_protocolo_e_data_com_fuso(client, auth):
     assert novo(client, auth, depto="inexistente").status_code == 400
 
 
-def test_numero_nao_duplica_apos_exclusao(client, auth):
+def test_cancelamento_mantem_protocolo_e_numero_unico(client, auth):
     a, b, c = (novo(client, auth, nome=f"N{i}").json() for i in range(3))
-    assert client.delete(f"/protocolos/{b['numero']}", headers=auth).status_code == 200
+    cancelado = client.patch(
+        f"/protocolos/{b['numero']}",
+        headers=auth,
+        json={"status": "Cancelado"},
+    )
+    assert cancelado.status_code == 200
+    assert cancelado.json()["status"] == "Cancelado"
+    assert client.get(f"/protocolos/{b['numero']}", headers=auth).status_code == 200
+    assert client.delete(f"/protocolos/{b['numero']}", headers=auth).status_code == 405
     d = novo(client, auth, nome="depois").json()
-    nums = {a["numero"], c["numero"], d["numero"]}
-    assert len(nums) == 3  # com count()+1 o 4º colidia com um existente
+    nums = {a["numero"], b["numero"], c["numero"], d["numero"]}
+    assert len(nums) == 4
 
 
 def test_listagem_filtros_paginacao(client, auth):
@@ -81,6 +134,11 @@ def test_patch_status(client, auth):
     p = novo(client, auth).json()
     r = client.patch(f"/protocolos/{p['numero']}", headers=auth, json={"status": "Resolvido"})
     assert r.status_code == 200 and r.json()["status"] == "Resolvido"
+    assert r.json()["resolvido_em"]
+    historico = client.get(f"/protocolos/{p['numero']}/historico", headers=auth)
+    assert historico.status_code == 200
+    assert [item["event"] for item in historico.json()] == ["status_changed", "created"]
+    assert historico.json()[0]["details"] == {"de": "Aberto", "para": "Resolvido"}
     assert client.patch(f"/protocolos/{p['numero']}", headers=auth, json={"status": "Qualquer"}).status_code == 422
     assert client.patch("/protocolos/nao-existe", headers=auth, json={"status": "Aberto"}).status_code == 404
 
@@ -93,6 +151,59 @@ def test_dashboard_resumo(client, auth):
     assert len(d["ultimos_7_dias"]) == 7
     assert sum(x["total"] for x in d["ultimos_7_dias"]) == d["total"]  # tudo foi criado hoje
     assert len(d["recentes"]) == 5
+    assert d["atrasados"] >= 0
+    assert isinstance(d["atrasados_por_departamento"], dict)
+
+
+def test_dashboard_mede_atrasos_e_tempo_medio_de_resolucao(client, auth):
+    from app.db.database import db
+
+    anteriores = list(db.protocolos.find(
+        {"status": "Resolvido", "resolvido_em": {"$exists": True}},
+        {"criado_em": 1, "resolvido_em": 1, "_id": 0},
+    ))
+    soma_anterior = sum(
+        (item["resolvido_em"] - item["criado_em"]).total_seconds() / 3600
+        for item in anteriores
+    )
+    assert client.patch(
+        "/departamentos/dev",
+        headers=auth,
+        json={"sla_horas": 2},
+    ).status_code == 200
+    atrasado = novo(client, auth, nome="Atrasado SLA", depto="dev").json()
+    resolvido = novo(client, auth, nome="Resolvido SLA", depto="dev").json()
+    resposta_resolvido = client.patch(
+        f"/protocolos/{resolvido['numero']}",
+        headers=auth,
+        json={"status": "Resolvido"},
+    )
+    assert resposta_resolvido.status_code == 200
+
+    agora = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    db.protocolos.update_one(
+        {"id": atrasado["id"]},
+        {"$set": {"criado_em": agora - dt.timedelta(hours=4),
+                  "sla_due_at": agora - dt.timedelta(hours=2)}},
+    )
+    resolvido_em = dt.datetime.fromisoformat(
+        resposta_resolvido.json()["resolvido_em"]
+    ).astimezone(dt.timezone.utc).replace(tzinfo=None)
+    db.protocolos.update_one(
+        {"id": resolvido["id"]},
+        {"$set": {"criado_em": resolvido_em - dt.timedelta(hours=5)}},
+    )
+
+    resumo = client.get("/dashboard/resumo", headers=auth).json()
+    assert resumo["atrasados_por_departamento"]["dev"] == 1
+    esperado = (soma_anterior + 5) / (len(anteriores) + 1)
+    assert abs(resumo["tempo_medio_resolucao_horas"] - esperado) < 0.01
+    assert 4.9 <= resumo["tempo_medio_por_departamento_horas"]["dev"] <= 5.1
+    assert client.patch(
+        "/departamentos/dev",
+        headers=auth,
+        json={"sla_horas": None},
+    ).status_code == 200
 
 
 def test_atendentes(client, auth):

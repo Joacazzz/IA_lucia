@@ -310,7 +310,7 @@ def test_atribuicao_de_protocolos_e_filtro_meus_protocolos(client, auth):
     assert client.get("/protocolos?meus=true", headers=titular).json() == []
 
 
-def test_exclusao_registra_auditoria_sem_dados_pessoais(client, auth):
+def test_comentarios_internos_e_cancelamento_preservam_historico(client, auth):
     protocolo = client.post(
         "/protocolos",
         headers=auth,
@@ -322,19 +322,41 @@ def test_exclusao_registra_auditoria_sem_dados_pessoais(client, auth):
         },
     ).json()
 
-    response = client.delete(f"/protocolos/{protocolo['numero']}", headers=auth)
-
-    assert response.status_code == 200
+    comentario = client.post(
+        f"/protocolos/{protocolo['numero']}/comentarios",
+        headers=auth,
+        json={"comentario": "  Aguardando retorno interno.  "},
+    )
+    assert comentario.status_code == 201
+    assert comentario.json()["comentario"] == "Aguardando retorno interno."
+    cancelamento = client.patch(
+        f"/protocolos/{protocolo['numero']}",
+        headers=auth,
+        json={"status": "Cancelado"},
+    )
+    assert cancelamento.status_code == 200
+    assert cancelamento.json()["status"] == "Cancelado"
     from app.db.database import db
 
-    audit = db.audit_logs.find_one({"entity_id": protocolo["id"]}, {"_id": 0})
-    assert audit["protocol_number"] == protocolo["numero"]
-    assert audit["actor_id"] == 1
-    assert audit["action"] == "deleted"
-    assert "nome_solicitante" not in audit
-    assert "contato" not in audit
-    assert "descricao" not in audit
-    assert db.protocolos.find_one({"numero": protocolo["numero"]}) is None
+    eventos = list(
+        db.protocolo_historico.find(
+            {"protocol_id": protocolo["id"]},
+            {"_id": 0},
+        ).sort("id", 1)
+    )
+    assert [evento["event"] for evento in eventos] == [
+        "created",
+        "comment",
+        "status_changed",
+    ]
+    assert eventos[-1]["details"] == {"de": "Aberto", "para": "Cancelado"}
+    assert all(evento["actor_id"] == 1 for evento in eventos)
+    assert "nome_solicitante" not in eventos[0]["details"]
+    assert db.protocolos.find_one({"numero": protocolo["numero"]}) is not None
+    assert client.delete(
+        f"/protocolos/{protocolo['numero']}",
+        headers=auth,
+    ).status_code == 405
 
 
 def test_websocket_ticket_revalida_permissao_apos_emissao(client, auth):

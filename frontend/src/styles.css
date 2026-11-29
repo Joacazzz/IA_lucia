@@ -99,7 +99,7 @@ body { font-family:'DM Sans',sans-serif; background:var(--bg); color:var(--t); m
 .role-permission input { margin-top:5px; accent-color:var(--acc); }
 
 /* ── CARDS ──────────────────────────────────────────────── */
-.stats-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-bottom:22px; }
+.stats-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:16px; margin-bottom:22px; }
 .stat-card { background:var(--bg2); border:1px solid var(--b); border-radius:var(--rl); padding:20px 21px; position:relative; overflow:hidden; transition:transform .18s,box-shadow .18s; box-shadow:0 3px 12px rgba(38,70,57,.025); }
 .stat-card:hover { transform:translateY(-2px); box-shadow:0 8px 22px rgba(38,70,57,.07); }
 .stat-acc   { position:absolute; top:18px; right:18px; width:9px; height:9px; border-radius:50%; opacity:.8; }
@@ -184,6 +184,19 @@ tr:hover td { background:#f8fbf9; }
 .depto-nm   { font-size:14px; font-weight:500; margin-bottom:3px; }
 .depto-ds   { font-size:12px; color:var(--t3); margin-bottom:10px; line-height:1.4; }
 .depto-row  { display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--t2); margin-bottom:3px; }
+.depto-sla-edit { border-top:1px solid var(--b); margin-top:12px; padding-top:12px; }
+.depto-sla-controls { display:flex; gap:8px; align-items:center; margin-top:6px; }
+.depto-sla-controls .input { min-width:0; width:100%; }
+.sla-late { color:var(--red); font-weight:600; white-space:nowrap; }
+.protocol-history { border-top:1px solid var(--b); margin-top:16px; padding-top:16px; }
+.protocol-comment-form { display:grid; gap:8px; margin:12px 0 16px; }
+.protocol-comment-form .btn { justify-self:end; }
+.protocol-history-list { display:grid; gap:10px; margin-top:12px; }
+.protocol-history-item { border:1px solid var(--b); border-radius:var(--r); padding:11px 12px; }
+.protocol-history-head { display:flex; justify-content:space-between; gap:12px; font-size:12px; }
+.protocol-history-head span,.protocol-history-meta { color:var(--t3); font-size:11px; }
+.protocol-history-meta { margin-top:5px; }
+.protocol-comment { white-space:pre-wrap; color:var(--t); font-size:13px; margin-top:8px; }
 .filters    { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 
 /* ── Adicionados na refatoração ── */

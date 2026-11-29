@@ -138,7 +138,7 @@ protocolos. As demais ações ficam negadas até que sejam atribuídas a uma rol
 
 O catálogo separa permissões por recurso e ação, por exemplo
 `protocolos.read`, `protocolos.create`, `protocolos.update`,
-`protocolos.delete`, `usuarios.create` e `atendentes.delete`. A API valida as
+`departamentos.update`, `usuarios.create` e `atendentes.delete`. A API valida as
 permissões em cada endpoint; esconder uma opção no painel não substitui essa
 verificação.
 
@@ -161,14 +161,22 @@ de 15 minutos. E-mails são validados e normalizados para minúsculas.
 Protocolos podem ser atribuídos a atendentes ativos do mesmo setor por usuários
 com `protocolos.update`. O painel oferece o filtro “Meus protocolos”; ele
 identifica o atendente pelo mesmo e-mail da conta autenticada. Sem cadastro de
-atendente com esse e-mail, a lista pessoal fica vazia.
+atendente com esse e-mail, a lista pessoal fica vazia. O histórico e os
+comentários são internos e seguem o mesmo escopo de setor; comentários exigem
+`protocolos.update`. Exclusão física de protocolos não é oferecida: use o
+status `Cancelado`. Criação, alterações de status, atribuições e comentários
+ficam registrados no histórico.
+
+Quem tem `departamentos.update` configura o SLA em horas corridas na tela de
+Departamentos (de 1 a 8760 horas; vazio desativa o prazo). O prazo configurado
+é copiado para protocolos novos, portanto mudanças futuras não alteram o prazo
+dos protocolos existentes. Protocolos ativos além do prazo aparecem como
+atrasados; resolução e cancelamento encerram a contagem. O dashboard apresenta
+atrasos por departamento e o tempo médio entre criação e resolução por
+departamento e no total. Cancelados não entram na média de resolução.
 
 O WebSocket é autenticado por tickets de uso único, válidos por 60 segundos:
 o painel os solicita em `POST /auth/ws-ticket` e os utiliza ao abrir `/ws`.
-Exclusões de protocolos mantêm a remoção, mas geram um registro em `audit_logs`
-com o número do protocolo, o ID do autor, a ação e a data, sem copiar nome,
-contato ou descrição do solicitante.
-
 ### Importar dados do antigo SQLite
 
 Se já houver dados em `lucia.db`, faça a importação **antes de iniciar a API
@@ -233,6 +241,3 @@ geral, protocolos, atendentes, departamentos e notificações em tempo real.
 
 Para detalhes sobre as mudanças de desempenho e decisões da refatoração, veja
 [REFATORACAO.md](./REFATORACAO.md).
-
-##Licença
-MIT
