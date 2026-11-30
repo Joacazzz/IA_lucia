@@ -210,6 +210,63 @@ npm run build
 
 ## Deploy
 
+### Provisionar no Render com Terraform
+
+O arquivo `main.tf` provisiona um Web Service para a API e um site estático
+para o painel. A API usa a base `lucia_teste`; escolha uma base vazia para que
+o primeiro administrador seja criado com a senha gerada pelo Terraform.
+
+No Windows, instale o Terraform (por exemplo, com
+`winget install Hashicorp.Terraform`) e abra um novo PowerShell. Na página
+**Account Settings** do Render, crie uma API key. O Owner ID é o ID do
+workspace/conta e normalmente começa com `tea-` ou `usr-`; ele não é a API key
+(que pode começar com `rnd-`).
+
+Na raiz do repositório, defina as credenciais do provedor. A API key é pedida
+como entrada oculta:
+
+```powershell
+$secureKey = Read-Host "Render API key" -AsSecureString
+$env:RENDER_API_KEY = [System.Net.NetworkCredential]::new("", $secureKey).Password
+$env:RENDER_OWNER_ID = "tea-SEU_OWNER_ID"
+```
+
+Crie o arquivo local de variáveis a partir do exemplo e substitua os valores
+pelos dados reais do MongoDB Atlas e pelo e-mail administrativo:
+
+```powershell
+Copy-Item .\terraform.tfvars.example .\terraform.tfvars
+notepad .\terraform.tfvars
+```
+
+Não coloque a API key, a URI do banco ou senhas no Git. `terraform.tfvars`,
+arquivos de state e planos estão ignorados pelo `.gitignore`. O state local
+contém a URI e os segredos gerados: mantenha-o privado e faça backup seguro.
+
+Inicialize, valide e revise o plano antes de criar recursos:
+
+```powershell
+terraform init
+terraform validate
+terraform plan
+terraform apply
+```
+
+Após confirmar o apply, consulte os endereços e obtenha a senha inicial do
+administrador:
+
+```powershell
+terraform output -raw api_url
+terraform output -raw panel_url
+terraform output -raw admin_password
+Invoke-RestMethod "$(terraform output -raw api_url)/health"
+Start-Process (terraform output -raw panel_url)
+```
+
+Guarde a senha em local seguro e troque-a após o primeiro login. Ela só será a
+senha do admin quando a base estiver vazia na primeira inicialização. Não
+compartilhe o state nem a saída do comando de senha.
+
 ### API
 
 O arquivo `render.yaml` prepara a API como Web Service no Render. Crie o serviço

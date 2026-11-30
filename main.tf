@@ -10,10 +10,23 @@ provider "render" {} # usa RENDER_API_KEY e RENDER_OWNER_ID do ambiente
 variable "mongodb_uri" {
   type      = string
   sensitive = true
+
+  validation {
+    condition = (
+      can(regex("^mongodb(\\+srv)?://[^[:space:]]+$", var.mongodb_uri))
+      && !can(regex("(USUARIO|SENHA|CLUSTER|<|>)", var.mongodb_uri))
+    )
+    error_message = "Informe a URI real do MongoDB; não deixe os marcadores do arquivo de exemplo."
+  }
 }
 
 variable "admin_email" {
   type = string
+
+  validation {
+    condition     = can(regex("^[^ @]+@[^ @]+\\.[^ @]+$", var.admin_email))
+    error_message = "Informe um endereço de e-mail administrativo válido."
+  }
 }
 
 locals {
@@ -73,6 +86,10 @@ resource "render_static_site" "painel" {
 
 output "api_url" {
   value = render_web_service.api.url
+}
+
+output "panel_url" {
+  value = render_static_site.painel.url
 }
 
 output "admin_password" {
