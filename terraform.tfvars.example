@@ -1,0 +1,2 @@
+mongodb_uri = "mongodb+srv://USUARIO:SENHA@CLUSTER.mongodb.net/?retryWrites=true&w=majority"
+admin_email = "admin@example.com"

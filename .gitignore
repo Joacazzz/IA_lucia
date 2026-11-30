@@ -5,3 +5,10 @@ __pycache__/
 .venv/
 node_modules/
 dist/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+crash.log
+crash.*.log
