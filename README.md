@@ -33,6 +33,34 @@ O painel, dependências, CI e configurações de deploy permanecem em seus
 diretórios/locais próprios. Os testes continuam sendo executados da raiz com
 `python -m pytest -q`.
 
+## Executar localmente com Docker
+
+Com Docker Desktop e o Compose v2 instalados, é possível iniciar a aplicação
+sem instalar Python, Node.js ou configurar o Atlas. O Compose inicia a API, o
+painel e um MongoDB local; os dados do banco ficam no volume `mongo_data`.
+
+Na raiz do projeto, no PowerShell, gere uma chave para esta sessão e inicie os
+serviços:
+
+```powershell
+$env:SECRET_KEY = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+docker compose up --build
+```
+
+Abra <http://localhost:5173> para o painel e <http://localhost:8000/docs> para
+a documentação da API. Para parar os serviços, use `Ctrl+C` e depois
+`docker compose down`. Os dados do MongoDB permanecem no volume para a próxima
+execução. Para removê-los também, use `docker compose down -v`.
+
+O primeiro início cria os dados iniciais. Se `ADMIN_PASSWORD` não estiver
+configurada, a senha aleatória do administrador inicial aparece nos logs da
+API (`docker compose logs api`); guarde-a e troque-a após o login. A chave
+gerada acima só vale enquanto a variável existir no terminal. Para manter os
+tokens válidos entre sessões, guarde o mesmo valor em `SECRET_KEY` no `.env`
+local (não versionado) antes de reiniciar; gerar outra chave invalida os tokens
+anteriores. Essa configuração é somente para desenvolvimento local; não use
+os serviços ou credenciais padrão em produção.
+
 ## Executar localmente no Windows
 
 Abra um PowerShell na pasta do projeto. Se `py -3.14` não estiver disponível,
