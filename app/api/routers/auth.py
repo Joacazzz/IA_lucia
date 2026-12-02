@@ -3,7 +3,9 @@ import hashlib
 import math
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pymongo import ReturnDocument
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ...core.security import (
     WS_TICKET_TTL_SECONDS,
@@ -16,6 +18,7 @@ from ...core.security import (
     verify_password,
 )
 from ...db.database import get_db
+from ...db.models import LoginAttempt, User
 from ...schemas import LoginIn, TrocarSenhaIn, UsuarioOut, WSTicketOut
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -38,21 +41,21 @@ def _login_bucket(email: str, client_ip: str, now: dt.datetime) -> tuple[str, dt
 def _record_login_attempt(email: str, client_ip: str, db) -> int:
     now = dt.datetime.now(dt.timezone.utc)
     key, expires_at = _login_bucket(email, client_ip, now)
-    attempt = db.login_attempts.find_one_and_update(
-        {"_id": key},
-        {
-            "$inc": {"attempts": 1},
-            "$setOnInsert": {"expires_at": expires_at},
-        },
-        upsert=True,
-        return_document=ReturnDocument.AFTER,
-    )
-    return attempt["attempts"]
+    insert = pg_insert if db.bind.dialect.name == "postgresql" else sqlite_insert
+    statement = insert(LoginAttempt).values(key=key, attempts=1, expires_at=expires_at)
+    statement = statement.on_conflict_do_update(
+        index_elements=[LoginAttempt.key],
+        set_={"attempts": LoginAttempt.attempts + 1},
+    ).returning(LoginAttempt.attempts)
+    attempts = db.scalar(statement)
+    db.commit()
+    return attempts
 
 
 def _clear_login_attempts(email: str, client_ip: str, db) -> None:
     key, _ = _login_bucket(email, client_ip, dt.datetime.now(dt.timezone.utc))
-    db.login_attempts.delete_one({"_id": key})
+    db.execute(delete(LoginAttempt).where(LoginAttempt.key == key))
+    db.commit()
 
 
 # `def` (não `async def`): o bcrypt é CPU-bound e o acesso ao banco é síncrono;
@@ -71,8 +74,8 @@ def login(body: LoginIn, request: Request, db=Depends(get_db)):
             headers={"Retry-After": str(retry_after)},
         )
 
-    user = db.usuarios.find_one({"email": body.email, "ativo": True})
-    if not user or not verify_password(body.password, user["senha_hash"]):
+    user = db.scalar(select(User).where(User.email == body.email, User.ativo.is_(True)))
+    if not user or not verify_password(body.password, user.senha_hash):
         raise HTTPException(401, "E-mail ou senha incorretos.")
     _clear_login_attempts(body.email, client_ip, db)
     user = resolve_user(user, db)
@@ -103,5 +106,7 @@ def me(user: dict = Depends(get_current_user)):
 def trocar_senha(body: TrocarSenhaIn, user: dict = Depends(get_current_user), db=Depends(get_db)):
     if not verify_password(body.senha_atual, user["senha_hash"]):
         raise HTTPException(400, "Senha atual incorreta.")
-    db.usuarios.update_one({"id": user["id"]}, {"$set": {"senha_hash": hash_password(body.senha_nova)}})
+    account = db.get(User, user["id"])
+    account.senha_hash = hash_password(body.senha_nova)
+    db.commit()
     return {"mensagem": "Senha alterada."}

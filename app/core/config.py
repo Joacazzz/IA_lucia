@@ -13,9 +13,7 @@ log = logging.getLogger("lucia")
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    DATABASE_URL: str = ""
-    MONGODB_URI: str = "mongodb://localhost:27017"
-    MONGODB_DATABASE: str = "lucia"
+    DATABASE_URL: str = "postgresql+psycopg://lucia:lucia@localhost:5432/lucia"
     SECRET_KEY: str = ""
     CORS_ORIGINS: str = ""
     TOKEN_HORAS: int = 8
@@ -27,14 +25,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validar(self):
-        if self.DATABASE_URL:
-            raise ValueError("DATABASE_URL não é mais suportada; remova-a e configure MONGODB_URI.")
-        if not self.MONGODB_URI.startswith(("mongodb://", "mongodb+srv://")):
-            raise ValueError("MONGODB_URI deve ser uma connection string MongoDB.")
-        if not self.MONGODB_DATABASE.strip():
-            raise ValueError("MONGODB_DATABASE não pode estar vazia.")
+        if self.DATABASE_URL.startswith("postgres://"):
+            self.DATABASE_URL = "postgresql+psycopg://" + self.DATABASE_URL[len("postgres://"):]
+        elif self.DATABASE_URL.startswith("postgresql://"):
+            self.DATABASE_URL = "postgresql+psycopg://" + self.DATABASE_URL[len("postgresql://"):]
+        if not self.DATABASE_URL.startswith(("postgresql+psycopg://", "sqlite://")):
+            raise ValueError("DATABASE_URL deve apontar para PostgreSQL ou SQLite.")
         if not self.SECRET_KEY:
-            if self.is_local_mongodb:
+            if self.is_local_database:
                 self.SECRET_KEY = secrets.token_urlsafe(48)
                 log.warning("SECRET_KEY ausente: usando chave temporária (apenas desenvolvimento local).")
             else:
@@ -45,8 +43,10 @@ class Settings(BaseSettings):
         return self
 
     @property
-    def is_local_mongodb(self) -> bool:
-        return urlparse(self.MONGODB_URI).hostname in {"localhost", "127.0.0.1"}
+    def is_local_database(self) -> bool:
+        return self.DATABASE_URL.startswith("sqlite://") or (
+            urlparse(self.DATABASE_URL).hostname in {"localhost", "127.0.0.1"}
+        )
 
     @property
     def origins(self) -> list[str]:

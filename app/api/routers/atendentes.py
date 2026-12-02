@@ -1,10 +1,12 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from ...core.security import require_permission
 from ...db.database import get_db
-from ...db.documents import next_id
+from ...db.models import Attendant, Department
 from ...schemas import AtendenteIn, AtendenteOut
 
 router = APIRouter(prefix="/atendentes", tags=["Atendentes"])
@@ -16,10 +18,10 @@ def listar(
     db=Depends(get_db),
     _user: dict = Depends(require_permission("atendentes.read")),
 ):
-    filtro = {"ativo": True}
+    statement = select(Attendant).where(Attendant.ativo.is_(True))
     if departamento:
-        filtro["departamento_chave"] = departamento
-    return list(db.atendentes.find(filtro).sort("nome", 1))
+        statement = statement.where(Attendant.departamento_chave == departamento)
+    return list(db.scalars(statement.order_by(Attendant.nome)))
 
 
 @router.post("", status_code=201, response_model=AtendenteOut)
@@ -28,18 +30,22 @@ def criar(
     db=Depends(get_db),
     _user: dict = Depends(require_permission("atendentes.create")),
 ):
-    if db.atendentes.find_one({"email": body.email}, {"_id": 1}):
+    if db.scalar(select(Attendant.id).where(Attendant.email == body.email)):
         raise HTTPException(400, "E-mail já cadastrado.")
-    if not db.departamentos.find_one({"chave": body.departamento_chave}, {"_id": 1}):
+    if not db.scalar(select(Department.id).where(Department.chave == body.departamento_chave)):
         raise HTTPException(400, "Departamento inválido.")
-    a = {
-        "id": next_id("atendentes"),
-        "nome": body.nome,
-        "email": body.email,
-        "departamento_chave": body.departamento_chave,
-        "ativo": True,
-    }
-    db.atendentes.insert_one(a)
+    a = Attendant(
+        nome=body.nome,
+        email=body.email,
+        departamento_chave=body.departamento_chave,
+        ativo=True,
+    )
+    db.add(a)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(400, "E-mail já cadastrado.") from exc
     return a
 
 
@@ -49,8 +55,9 @@ def desativar(
     db=Depends(get_db),
     _user: dict = Depends(require_permission("atendentes.delete")),
 ):
-    a = db.atendentes.find_one({"id": id})
+    a = db.get(Attendant, id)
     if not a:
         raise HTTPException(404, "Atendente não encontrado.")
-    db.atendentes.update_one({"id": id}, {"$set": {"ativo": False}})
-    return {"mensagem": f"Atendente {a['nome']} desativado."}
+    a.ativo = False
+    db.commit()
+    return {"mensagem": f"Atendente {a.nome} desativado."}

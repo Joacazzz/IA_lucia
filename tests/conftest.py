@@ -1,19 +1,27 @@
 import os
 
-os.environ["MONGODB_URI"] = "mongodb://localhost:27017"
-os.environ["MONGODB_DATABASE"] = "lucia_test"
-os.environ["DATABASE_URL"] = ""
+os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["SECRET_KEY"] = "teste-secret-key-com-tamanho-suficiente-123456"
 os.environ["ADMIN_PASSWORD"] = "senha-de-teste-1"
 
 import pytest
-import mongomock
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.db import database
 
-database.client = mongomock.MongoClient()
-database.db = database.client["lucia_test"]
+database.engine = create_engine(
+    "sqlite://",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+database.SessionLocal = sessionmaker(
+    bind=database.engine,
+    autoflush=False,
+    expire_on_commit=False,
+)
 
 from app.main import app
 

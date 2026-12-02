@@ -4,11 +4,13 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from sqlalchemy import select
 
 from .api.routers import atendentes, auth, dashboard, departamentos, protocolos, roles, usuarios
 from .core.config import settings
 from .core.security import consume_ws_ticket, resolve_user
 from .db.database import get_db
+from .db.models import User
 from .db.seed import init_db
 from .services.realtime import manager
 
@@ -50,14 +52,16 @@ def health():
 async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
     ticket_data = consume_ws_ticket(ticket, db) if ticket else None
     user = (
-        db.usuarios.find_one({"email": ticket_data["email"], "ativo": True})
+        db.scalar(select(User).where(User.email == ticket_data["email"], User.ativo.is_(True)))
         if ticket_data
         else None
     )
     if not user:
+        db.close()
         await ws.close(code=4401)  # não autenticado
         return
     resolved_user = resolve_user(user, db)
+    db.close()
     if "protocolos.read" not in resolved_user.get("permissoes", []):
         await ws.close(code=4403)
         return

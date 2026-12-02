@@ -1,0 +1,117 @@
+import datetime as dt
+
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.types import JSON
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "usuarios"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nome: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    senha_hash: Mapped[str] = mapped_column(String(255))
+    papel: Mapped[str] = mapped_column(String(40), index=True)
+    departamento_chave: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+
+class Department(Base):
+    __tablename__ = "departamentos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chave: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    nome: Mapped[str] = mapped_column(String(200))
+    icone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    ramal: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    horario: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sla_horas: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class Role(Base):
+    __tablename__ = "roles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chave: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    nome: Mapped[str] = mapped_column(String(80))
+    descricao: Mapped[str] = mapped_column(String(300), default="")
+    permissoes: Mapped[list[str]] = mapped_column(JSON)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    sistema: Mapped[bool] = mapped_column(Boolean, default=False)
+    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+
+class Attendant(Base):
+    __tablename__ = "atendentes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nome: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    departamento_chave: Mapped[str] = mapped_column(String(40), index=True)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class Protocol(Base):
+    __tablename__ = "protocolos"
+    __table_args__ = (
+        Index("ix_protocolos_criado_id", "criado_em", "id"),
+        Index("ix_protocolos_status_criado", "status", "criado_em"),
+        Index("ix_protocolos_status_sla", "status", "sla_due_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    numero: Mapped[str | None] = mapped_column(String(40), unique=True, index=True, nullable=True)
+    departamento_chave: Mapped[str] = mapped_column(String(40), index=True)
+    nome_solicitante: Mapped[str] = mapped_column(String(200), index=True)
+    contato: Mapped[str] = mapped_column(String(200), default="")
+    descricao: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(40), index=True)
+    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, index=True)
+    atualizado_em: Mapped[dt.datetime] = mapped_column(DateTime)
+    assigned_atendente_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    assigned_atendente_nome: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    sla_horas: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sla_due_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    resolvido_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    cancelado_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ProtocolHistory(Base):
+    __tablename__ = "protocolo_historico"
+    __table_args__ = (Index("ix_historico_protocolo_data", "protocol_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    protocol_id: Mapped[int] = mapped_column(Integer, index=True)
+    numero: Mapped[str] = mapped_column(String(40))
+    event: Mapped[str] = mapped_column(String(40))
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    comentario: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actor_id: Mapped[int] = mapped_column(Integer)
+    actor_nome: Mapped[str] = mapped_column(String(200))
+    actor_role: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, index=True)
+
+
+class LoginAttempt(Base):
+    __tablename__ = "login_attempts"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer)
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime, index=True)
+
+
+class WSTicket(Base):
+    __tablename__ = "ws_tickets"
+
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime, index=True)

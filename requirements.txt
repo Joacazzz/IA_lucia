@@ -1,6 +1,7 @@
 fastapi==0.160.0
 uvicorn[standard]==0.29.0
-pymongo[srv]==4.12.1
+SQLAlchemy==2.0.43
+psycopg[binary]==3.2.13
 pydantic-settings==2.2.1
 email-validator==2.2.0
 passlib[bcrypt]==1.7.4

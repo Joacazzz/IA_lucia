@@ -1,4 +1,5 @@
 import pytest
+from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 
 
@@ -336,23 +337,29 @@ def test_comentarios_internos_e_cancelamento_preservam_historico(client, auth):
     )
     assert cancelamento.status_code == 200
     assert cancelamento.json()["status"] == "Cancelado"
-    from app.db.database import db
+    from sqlalchemy import select
 
-    eventos = list(
-        db.protocolo_historico.find(
-            {"protocol_id": protocolo["id"]},
-            {"_id": 0},
-        ).sort("id", 1)
-    )
-    assert [evento["event"] for evento in eventos] == [
+    from app.db import database
+    from app.db.models import Protocol, ProtocolHistory
+
+    with database.SessionLocal() as db:
+        eventos = list(db.scalars(
+            select(ProtocolHistory)
+            .where(ProtocolHistory.protocol_id == protocolo["id"])
+            .order_by(ProtocolHistory.id)
+        ))
+        protocolo_salvo = db.scalar(
+            select(Protocol).where(Protocol.numero == protocolo["numero"])
+        )
+    assert [evento.event for evento in eventos] == [
         "created",
         "comment",
         "status_changed",
     ]
-    assert eventos[-1]["details"] == {"de": "Aberto", "para": "Cancelado"}
-    assert all(evento["actor_id"] == 1 for evento in eventos)
-    assert "nome_solicitante" not in eventos[0]["details"]
-    assert db.protocolos.find_one({"numero": protocolo["numero"]}) is not None
+    assert eventos[-1].details == {"de": "Aberto", "para": "Cancelado"}
+    assert all(evento.actor_id == 1 for evento in eventos)
+    assert "nome_solicitante" not in eventos[0].details
+    assert protocolo_salvo is not None
     assert client.delete(
         f"/protocolos/{protocolo['numero']}",
         headers=auth,
@@ -374,12 +381,12 @@ def test_websocket_ticket_revalida_permissao_apos_emissao(client, auth):
     assert ticket_response.status_code == 200
     ticket = ticket_response.json()["ticket"]
     # Role permissions are resolved at connection time, not copied into the ticket.
-    from app.db.database import db
+    from app.db import database
+    from app.db.models import Role
 
-    db.roles.update_one(
-        {"chave": "role-ws-revalida"},
-        {"$set": {"permissoes": ["dashboard.read"]}},
-    )
+    with database.SessionLocal.begin() as db:
+        role_obj = db.scalar(select(Role).where(Role.chave == "role-ws-revalida"))
+        role_obj.permissoes = ["dashboard.read"]
     with pytest.raises(WebSocketDisconnect) as desconectado:
         with client.websocket_connect(f"/ws?ticket={ticket}"):
             pass

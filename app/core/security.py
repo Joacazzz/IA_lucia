@@ -7,10 +7,11 @@ import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from passlib.context import CryptContext
-from pymongo import ReturnDocument
+from sqlalchemy import delete, select
 
 from .config import settings
 from ..db.database import get_db
+from ..db.models import Role, User, WSTicket
 
 ALGORITHM = "HS256"
 
@@ -48,20 +49,24 @@ def issue_ws_ticket(user: dict, db) -> str:
     expires_at = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(
         seconds=WS_TICKET_TTL_SECONDS
     )
-    db.ws_tickets.insert_one({
-        "_id": _ticket_digest(ticket),
-        "email": user["email"],
-        "expires_at": expires_at,
-    })
+    db.add(WSTicket(
+        digest=_ticket_digest(ticket),
+        email=user["email"],
+        expires_at=expires_at,
+    ))
+    db.commit()
     return ticket
 
 
 def consume_ws_ticket(ticket: str, db) -> Optional[dict]:
     now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
-    return db.ws_tickets.find_one_and_delete({
-        "_id": _ticket_digest(ticket),
-        "expires_at": {"$gt": now},
-    })
+    ticket_data = db.execute(
+        delete(WSTicket)
+        .where(WSTicket.digest == _ticket_digest(ticket), WSTicket.expires_at > now)
+        .returning(WSTicket.email, WSTicket.expires_at)
+    ).first()
+    db.commit()
+    return {"email": ticket_data.email, "expires_at": ticket_data.expires_at} if ticket_data else None
 
 
 def _unauthorized() -> HTTPException:
@@ -69,10 +74,15 @@ def _unauthorized() -> HTTPException:
 
 
 def resolve_user(user: dict, db) -> dict:
-    role = db.roles.find_one({"chave": user.get("papel"), "ativo": True}, {"_id": 0})
-    resolved = dict(user)
-    resolved["papel_nome"] = role.get("nome", user["papel"]) if role else user["papel"]
-    resolved["permissoes"] = role.get("permissoes", []) if role else []
+    if isinstance(user, User):
+        resolved = {column.name: getattr(user, column.name) for column in User.__table__.columns}
+    else:
+        resolved = dict(user)
+    role = db.scalar(
+        select(Role).where(Role.chave == resolved.get("papel"), Role.ativo.is_(True))
+    )
+    resolved["papel_nome"] = role.nome if role else resolved["papel"]
+    resolved["permissoes"] = role.permissoes if role else []
     return resolved
 
 
@@ -86,7 +96,7 @@ def get_current_user(
     email = payload.get("sub") if payload else None
     if not email:
         raise _unauthorized()
-    user = db.usuarios.find_one({"email": email, "ativo": True})
+    user = db.scalar(select(User).where(User.email == email, User.ativo.is_(True)))
     if not user:
         raise _unauthorized()
     return resolve_user(user, db)
