@@ -254,7 +254,7 @@ export default function App() {
           <Suspense fallback={<div className="loading-line">Carregando…</div>}>
             {page === "dashboard" && can("dashboard.read") && <Dashboard deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} />}
           </Suspense>
-            {page === "protocolos" && can("protocolos.read") && <Protocolos deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} onChanged={bump} permissions={user?.permissoes || []} />}
+            {page === "protocolos" && can("protocolos.read") && <Protocolos deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} onChanged={bump} permissions={user?.permissoes || []} user={user} />}
             {page === "atendentes" && can("atendentes.read") && <Atendentes deptos={deptos} deptosByKey={deptosByKey} canCreate={can("atendentes.create")} canDelete={can("atendentes.delete")} />}
             {page === "departamentos" && can("departamentos.read") && <Departamentos deptos={deptos} canUpdate={can("departamentos.update")} onUpdated={reloadDeptos} />}
             {page === "roles" && canManageRoles && <Roles />}

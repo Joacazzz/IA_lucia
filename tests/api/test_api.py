@@ -5,8 +5,12 @@ from starlette.websockets import WebSocketDisconnect
 
 
 def novo(client, auth, nome="Ana", depto="rh", desc="Teste"):
+    origem = "suporte" if depto == "rh" else "rh"
     return client.post("/protocolos", headers=auth, json={
-        "departamento_chave": depto, "nome_solicitante": nome, "contato": "x@y.com", "descricao": desc})
+        "departamento_origem_chave": origem,
+        "departamento_chave": depto,
+        "descricao": nome if desc == "Teste" else desc,
+    })
 
 
 def test_login_e_rotas_protegidas(client, auth):
@@ -99,7 +103,16 @@ def test_criar_protocolo_e_data_com_fuso(client, auth):
     p = r.json()
     assert p["numero"].endswith(f"-{p['id']:04d}")
     assert p["criado_em"].endswith("+00:00")  # navegador converte para horário local
+    assert p["departamento_origem_chave"] == "suporte"
+    assert p["departamento_chave"] == "rh"
+    assert p["criado_por_nome"] == "Administrador"
+    assert "nome_solicitante" not in p and "contato" not in p
     assert novo(client, auth, depto="inexistente").status_code == 400
+    assert client.post("/protocolos", headers=auth, json={
+        "departamento_origem_chave": "rh",
+        "departamento_chave": "rh",
+        "descricao": "Mesmo setor",
+    }).status_code == 400
 
 
 def test_cancelamento_mantem_protocolo_e_numero_unico(client, auth):

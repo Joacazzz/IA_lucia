@@ -150,13 +150,13 @@ export default function Dashboard({ deptos, deptosByKey, refreshKey }) {
           <div className="empty"><div className="empty-text">Sem protocolos</div></div>
         ) : (
           <table>
-            <thead><tr><th>Número</th><th>Solicitante</th><th>Departamento</th><th>Status</th><th>Data</th></tr></thead>
+            <thead><tr><th>Número</th><th>Solicitante</th><th>Origem → destino</th><th>Status</th><th>Data</th></tr></thead>
             <tbody>
               {resumo.recentes.map((p) => (
                 <tr key={p.numero}>
                   <td><span className="mono">{p.numero}</span></td>
-                  <td style={{ color: "var(--t)" }}>{p.nome_solicitante}</td>
-                  <td><span className="depto-tag">{deptoLabel(deptosByKey, p.departamento_chave)}</span></td>
+                  <td style={{ color: "var(--t)" }}>{p.criado_por_nome || "—"}</td>
+                  <td><span className="depto-tag">{deptoLabel(deptosByKey, p.departamento_origem_chave)} → {deptoLabel(deptosByKey, p.departamento_chave)}</span></td>
                   <td><StatusBadge status={p.status} /></td>
                   <td>{fmtDate(p.criado_em)}</td>
                 </tr>

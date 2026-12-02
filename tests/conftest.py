@@ -11,6 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import database
+from app.db.models import Base
 
 database.engine = create_engine(
     "sqlite://",
@@ -22,6 +23,7 @@ database.SessionLocal = sessionmaker(
     autoflush=False,
     expire_on_commit=False,
 )
+Base.metadata.create_all(database.engine)
 
 from app.main import app
 

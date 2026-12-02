@@ -45,7 +45,96 @@ def test_migrate_importa_ids_datas_e_impede_repeticao(tmp_path, monkeypatch):
         assert db.get(User, 7).email == "admin@example.com"
         protocolo = db.get(Protocol, 42)
         assert protocolo.criado_em == dt.datetime(2026, 1, 2, 12, 30)
+        assert protocolo.departamento_origem_chave == "rh"
+        assert protocolo.legacy_nome_solicitante == "Ana"
+        assert protocolo.legacy_contato == ""
         assert db.scalar(select(Department.id).limit(1)) is None
         assert db.scalar(select(Attendant.id).limit(1)) is None
     with pytest.raises(RuntimeError, match="não está vazio"):
         migrator.migrate(source)
+
+
+def test_alembic_atualiza_schema_antigo_e_preserva_dados():
+    from alembic import command
+    from alembic.config import Config
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("""
+            CREATE TABLE usuarios (
+                id INTEGER PRIMARY KEY,
+                nome VARCHAR(200) NOT NULL,
+                email VARCHAR(320) NOT NULL,
+                senha_hash VARCHAR(255) NOT NULL,
+                papel VARCHAR(40) NOT NULL,
+                departamento_chave VARCHAR(40),
+                ativo BOOLEAN NOT NULL,
+                criado_em DATETIME NOT NULL
+            )
+        """)
+        connection.exec_driver_sql("""
+            INSERT INTO usuarios VALUES (
+                7, 'Ana', 'ana@example.com', 'hash', 'atendente', 'rh', 1,
+                '2026-01-02 12:00:00'
+            )
+        """)
+        connection.exec_driver_sql("""
+            CREATE TABLE protocolos (
+                id INTEGER PRIMARY KEY,
+                numero VARCHAR(40),
+                departamento_chave VARCHAR(40) NOT NULL,
+                nome_solicitante VARCHAR(200) NOT NULL,
+                contato VARCHAR(200) NOT NULL,
+                descricao TEXT NOT NULL,
+                status VARCHAR(40) NOT NULL,
+                criado_em DATETIME NOT NULL,
+                atualizado_em DATETIME NOT NULL,
+                assigned_atendente_id INTEGER,
+                assigned_atendente_nome VARCHAR(200),
+                sla_horas INTEGER,
+                sla_due_at DATETIME,
+                resolvido_em DATETIME,
+                cancelado_em DATETIME
+            )
+        """)
+        connection.exec_driver_sql("""
+            INSERT INTO protocolos (
+                id, numero, departamento_chave, nome_solicitante, contato,
+                descricao, status, criado_em, atualizado_em
+            ) VALUES (
+                42, '20260102-0042', 'rh', 'Ana', 'ana@example.com',
+                'Solicitação antiga', 'Aberto', '2026-01-02 12:00:00',
+                '2026-01-02 12:00:00'
+            )
+        """)
+        connection.exec_driver_sql("""
+            CREATE TABLE protocolo_historico (
+                id INTEGER PRIMARY KEY,
+                protocol_id INTEGER NOT NULL,
+                event VARCHAR(40) NOT NULL,
+                actor_id INTEGER NOT NULL,
+                actor_nome VARCHAR(200) NOT NULL,
+                created_at DATETIME NOT NULL
+            )
+        """)
+        connection.exec_driver_sql("""
+            INSERT INTO protocolo_historico VALUES (
+                1, 42, 'created', 7, 'Ana', '2026-01-02 12:00:00'
+            )
+        """)
+
+    config = Config("alembic.ini")
+    with engine.connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+
+    with engine.connect() as connection:
+        protocolo = connection.exec_driver_sql(
+            "SELECT departamento_origem_chave, criado_por_user_id, "
+            "criado_por_nome, nome_solicitante, contato "
+            "FROM protocolos WHERE id = 42"
+        ).one()
+        assert protocolo == ("rh", 7, "Ana", "Ana", "ana@example.com")
+        assert connection.exec_driver_sql(
+            "SELECT version_num FROM alembic_version"
+        ).scalar_one() == "0002_cross_department"

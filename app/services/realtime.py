@@ -5,7 +5,7 @@ from fastapi import WebSocket
 
 class WSManager:
     def __init__(self) -> None:
-        self._conns: dict[WebSocket, tuple[bool, str | None]] = {}
+        self._conns: dict[WebSocket, tuple[bool, str | None, int]] = {}
 
     async def connect(
         self,
@@ -13,9 +13,10 @@ class WSManager:
         *,
         is_admin: bool,
         departamento_chave: str | None,
+        user_id: int,
     ) -> None:
         await ws.accept()
-        self._conns[ws] = (is_admin, departamento_chave)
+        self._conns[ws] = (is_admin, departamento_chave, user_id)
 
     def disconnect(self, ws: WebSocket) -> None:
         self._conns.pop(ws, None)
@@ -23,11 +24,14 @@ class WSManager:
     async def broadcast(self, msg: dict) -> None:
         if not self._conns:
             return
-        department = msg.get("departamento")
+        departments = set(msg.get("departamentos") or [msg.get("departamento")])
+        opener_id = msg.get("criado_por_user_id")
         conns = [
             ws
-            for ws, (is_admin, own_department) in self._conns.items()
-            if is_admin or (own_department is not None and own_department == department)
+            for ws, (is_admin, own_department, user_id) in self._conns.items()
+            if is_admin
+            or user_id == opener_id
+            or (own_department is not None and own_department in departments)
         ]
         if not conns:
             return

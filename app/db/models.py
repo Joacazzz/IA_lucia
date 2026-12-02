@@ -1,6 +1,6 @@
 import datetime as dt
 
-from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import JSON
 
@@ -66,11 +66,12 @@ class Protocol(Base):
         Index("ix_protocolos_criado_id", "criado_em", "id"),
         Index("ix_protocolos_status_criado", "status", "criado_em"),
         Index("ix_protocolos_status_sla", "status", "sla_due_at"),
+        Index("ix_protocolos_departamento_origem", "departamento_origem_chave"),
         Index(
-            "ix_protocolos_nome_trgm",
-            "nome_solicitante",
+            "ix_protocolos_descricao_trgm",
+            "descricao",
             postgresql_using="gin",
-            postgresql_ops={"nome_solicitante": "gin_trgm_ops"},
+            postgresql_ops={"descricao": "gin_trgm_ops"},
         ),
         Index(
             "ix_protocolos_numero_trgm",
@@ -82,9 +83,20 @@ class Protocol(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     numero: Mapped[str | None] = mapped_column(String(40), unique=True, index=True, nullable=True)
+    departamento_origem_chave: Mapped[str] = mapped_column(String(40), nullable=False)
     departamento_chave: Mapped[str] = mapped_column(String(40), index=True)
-    nome_solicitante: Mapped[str] = mapped_column(String(200))
-    contato: Mapped[str] = mapped_column(String(200), default="")
+    criado_por_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    criado_por_nome: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    legacy_nome_solicitante: Mapped[str | None] = mapped_column(
+        "nome_solicitante", String(200), nullable=True
+    )
+    legacy_contato: Mapped[str | None] = mapped_column(
+        "contato", String(200), nullable=True
+    )
     descricao: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(40), index=True)
     criado_em: Mapped[dt.datetime] = mapped_column(DateTime, index=True)

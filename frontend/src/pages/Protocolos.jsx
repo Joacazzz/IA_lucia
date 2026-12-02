@@ -6,7 +6,7 @@ import { StatusBadge, STATUSES, deptoLabel, fmtDate, useDebounced } from "../uti
 
 const PAGE_SIZE = 25;
 
-export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged, permissions }) {
+export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged, permissions, user }) {
   const toast = useToast();
   const [fDepto, setFDepto] = useState("");
   const [fStatus, setFStatus] = useState("");
@@ -20,6 +20,7 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
   const [novo, setNovo] = useState(false);
   const canCreate = permissions.includes("protocolos.create");
   const canUpdate = permissions.includes("protocolos.update");
+  const isAdmin = user?.papel === "admin";
 
   // Mudou filtro → volta para a primeira página.
   useEffect(() => { setPage(0); }, [fDepto, fStatus, q, meus]);
@@ -56,7 +57,7 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
             <button className={`btn btn-sm ${meus ? "btn-primary" : "btn-ghost"}`} onClick={() => setMeus((value) => !value)}>
               {meus ? "Ver todos" : "Meus protocolos"}
             </button>
-            <input className="input" placeholder="Buscar nome ou nº…" value={busca} onChange={(e) => setBusca(e.target.value)} />
+            <input className="input" placeholder="Buscar descrição ou nº…" value={busca} onChange={(e) => setBusca(e.target.value)} />
             <select className="select" value={fDepto} onChange={(e) => setFDepto(e.target.value)}>
               <option value="">Todos os deptos</option>
               {deptos.map((d) => <option key={d.chave} value={d.chave}>{d.nome}</option>)}
@@ -75,13 +76,13 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
           <div className="empty"><div className="empty-icon">📋</div><div className="empty-text">Nenhum protocolo encontrado</div></div>
         ) : (
           <table style={{ opacity: loading ? 0.6 : 1 }}>
-            <thead><tr><th>Número</th><th>Solicitante</th><th>Departamento</th><th>Atendente</th><th>Status</th><th>SLA</th><th>Data</th><th></th></tr></thead>
+            <thead><tr><th>Número</th><th>Solicitante</th><th>Origem → destino</th><th>Atendente</th><th>Status</th><th>SLA</th><th>Data</th><th></th></tr></thead>
             <tbody>
               {data.items.map((p) => (
                 <tr key={p.numero}>
                   <td><span className="mono">{p.numero}</span></td>
-                  <td style={{ color: "var(--t)" }}>{p.nome_solicitante}</td>
-                  <td><span className="depto-tag">{deptoLabel(deptosByKey, p.departamento_chave)}</span></td>
+                  <td style={{ color: "var(--t)" }}>{p.criado_por_nome || "—"}</td>
+                  <td><span className="depto-tag">{deptoLabel(deptosByKey, p.departamento_origem_chave)} → {deptoLabel(deptosByKey, p.departamento_chave)}</span></td>
                   <td>{p.assigned_atendente_nome || "—"}</td>
                   <td><StatusBadge status={p.status} /></td>
                   <td>{p.sla_due_at ? (
@@ -111,18 +112,21 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
       </div>
 
       {sel && (
-        <ModalDetalhe proto={sel} deptosByKey={deptosByKey} canUpdate={canUpdate} onClose={() => setSel(null)}
+        <ModalDetalhe proto={sel} deptosByKey={deptosByKey}
+                      canUpdate={canUpdate && (isAdmin || user?.departamento_chave === sel.departamento_chave)}
+                      canComment={canUpdate}
+                      onClose={() => setSel(null)}
                       onSaved={() => { setSel(null); onChanged(); }} />
       )}
       {novo && canCreate && (
-        <ModalNovo deptos={deptos} onClose={() => setNovo(false)}
+        <ModalNovo deptos={deptos} user={user} isAdmin={isAdmin} onClose={() => setNovo(false)}
                    onCreated={() => { setNovo(false); onChanged(); }} />
       )}
     </>
   );
 }
 
-function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
+function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSaved }) {
   const toast = useToast();
   const [status, setStatus] = useState(proto.status);
   const [atendenteId, setAtendenteId] = useState(String(proto.assigned_atendente_id ?? ""));
@@ -198,9 +202,9 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
         {canUpdate && <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>{saving ? "Salvando…" : "Salvar alterações"}</button>}
       </>}
     >
-      {row("Solicitante", proto.nome_solicitante)}
-      {row("Contato", proto.contato || "—")}
-      {row("Departamento", deptoLabel(deptosByKey, proto.departamento_chave))}
+      {row("Solicitante", proto.criado_por_nome || "—")}
+      {row("Origem", deptoLabel(deptosByKey, proto.departamento_origem_chave))}
+      {row("Destino", deptoLabel(deptosByKey, proto.departamento_chave))}
       {row("Abertura", fmtDate(proto.criado_em))}
       {row("Atualização", fmtDate(proto.atualizado_em))}
       {row("Descrição", <span style={{ whiteSpace: "pre-wrap" }}>{proto.descricao}</span>)}
@@ -220,7 +224,7 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
       ) : proto.status)}
       <section className="protocol-history">
         <div className="card-title">Histórico e comentários internos</div>
-        {canUpdate && (
+        {canComment && (
           <div className="protocol-comment-form">
             <textarea
               className="ft"
@@ -260,21 +264,30 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, onClose, onSaved }) {
   );
 }
 
-function ModalNovo({ deptos, onClose, onCreated }) {
+function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
   const toast = useToast();
-  const [f, setF] = useState({ departamento_chave: "", nome_solicitante: "", contato: "", descricao: "" });
+  const [f, setF] = useState({
+    departamento_origem_chave: user?.departamento_chave || "",
+    departamento_chave: "",
+    descricao: "",
+  });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
   const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
 
   async function salvar() {
-    if (!f.departamento_chave || !f.nome_solicitante.trim() || !f.descricao.trim()) {
-      return setErr("Preencha os campos obrigatórios.");
+    if (!f.departamento_origem_chave || !f.departamento_chave || !f.descricao.trim()) {
+      return setErr("Selecione os departamentos de origem e destino e informe a descrição.");
+    }
+    if (f.departamento_origem_chave === f.departamento_chave) {
+      return setErr("A origem e o destino devem ser departamentos diferentes.");
     }
     setSaving(true);
     setErr("");
     try {
-      const p = await api.post("/protocolos", f);
+      const payload = { ...f };
+      if (!isAdmin) delete payload.departamento_origem_chave;
+      const p = await api.post("/protocolos", payload);
       toast(`Protocolo ${p.numero} criado`);
       onCreated();
     } catch (e) {
@@ -293,16 +306,29 @@ function ModalNovo({ deptos, onClose, onCreated }) {
       </>}
     >
       {err && <div className="login-err" style={{ marginBottom: 14 }}>{err}</div>}
-      <div className="g2">
-        <div className="fg"><label className="fl">Nome do solicitante *</label>
-          <input className="fi" placeholder="Nome completo" value={f.nome_solicitante} onChange={set("nome_solicitante")} /></div>
-        <div className="fg"><label className="fl">Contato</label>
-          <input className="fi" placeholder="E-mail ou telefone" value={f.contato} onChange={set("contato")} /></div>
-      </div>
-      <div className="fg"><label className="fl">Departamento *</label>
+      {isAdmin ? (
+        <div className="fg"><label className="fl">Departamento de origem *</label>
+          <select className="fs" value={f.departamento_origem_chave} onChange={(event) => {
+            const departamento_origem_chave = event.target.value;
+            setF((previous) => ({
+              ...previous,
+              departamento_origem_chave,
+              departamento_chave: previous.departamento_chave === departamento_origem_chave ? "" : previous.departamento_chave,
+            }));
+          }}>
+            <option value="">Selecione…</option>
+            {deptos.map((d) => <option key={d.chave} value={d.chave}>{d.icone} {d.nome}</option>)}
+          </select>
+        </div>
+      ) : (
+        <div className="fg"><label className="fl">Departamento de origem</label>
+          <div className="fi" aria-readonly="true">{deptos.find((d) => d.chave === f.departamento_origem_chave)?.nome || "Não informado"}</div>
+        </div>
+      )}
+      <div className="fg"><label className="fl">Departamento de destino *</label>
         <select className="fs" value={f.departamento_chave} onChange={set("departamento_chave")}>
           <option value="">Selecione…</option>
-          {deptos.map((d) => <option key={d.chave} value={d.chave}>{d.icone} {d.nome}</option>)}
+          {deptos.filter((d) => d.chave !== f.departamento_origem_chave).map((d) => <option key={d.chave} value={d.chave}>{d.icone} {d.nome}</option>)}
         </select>
       </div>
       <div className="fg"><label className="fl">Descrição *</label>

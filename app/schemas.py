@@ -113,9 +113,8 @@ class DepartamentoUpdate(BaseModel):
 
 # ── Protocolos ──
 class ProtoCreate(BaseModel):
+    departamento_origem_chave: Optional[str] = None
     departamento_chave: str
-    nome_solicitante: str = Field(min_length=1, max_length=200)
-    contato: str = Field(default="", max_length=200)
     descricao: str = Field(min_length=1, max_length=10_000)
 
 
@@ -128,9 +127,10 @@ class ProtoUpdate(BaseModel):
 class ProtocoloOut(ORM):
     id: int
     numero: str
+    departamento_origem_chave: str
     departamento_chave: str
-    nome_solicitante: str
-    contato: Optional[str] = None
+    criado_por_user_id: Optional[int] = None
+    criado_por_nome: Optional[str] = None
     descricao: Optional[str] = None
     assigned_atendente_id: Optional[int] = None
     assigned_atendente_nome: Optional[str] = None

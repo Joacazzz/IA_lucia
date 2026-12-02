@@ -79,7 +79,6 @@ def test_roles_rejeitam_permissao_desconhecida_e_aplicam_permissoes(client, auth
         headers=leitor,
         json={
             "departamento_chave": "rh",
-            "nome_solicitante": "Leitor",
             "descricao": "Não pode criar",
         },
     ).status_code == 403
@@ -115,9 +114,8 @@ def test_escopo_de_protocolos_e_dashboard_por_setor(client, auth):
         "/protocolos",
         headers=auth,
         json={
+            "departamento_origem_chave": "juridico",
             "departamento_chave": "rh",
-            "nome_solicitante": "Solicitante RH",
-            "contato": "rh-private@example.com",
             "descricao": "RH",
         },
     ).json()
@@ -125,9 +123,8 @@ def test_escopo_de_protocolos_e_dashboard_por_setor(client, auth):
         "/protocolos",
         headers=auth,
         json={
+            "departamento_origem_chave": "rh",
             "departamento_chave": "juridico",
-            "nome_solicitante": "Solicitante Jurídico",
-            "contato": "juridico-private@example.com",
             "descricao": "Jurídico",
         },
     ).json()
@@ -135,29 +132,61 @@ def test_escopo_de_protocolos_e_dashboard_por_setor(client, auth):
     protocolos = client.get("/protocolos", headers=rh)
     assert protocolos.status_code == 200
     numeros_visiveis = {item["numero"] for item in protocolos.json()}
-    assert numeros_visiveis == numeros_anteriores | {protocolo_rh["numero"]}
-    assert all(item["departamento_chave"] == "rh" for item in protocolos.json())
-    assert int(protocolos.headers["X-Total-Count"]) == len(numeros_anteriores) + 1
+    assert numeros_visiveis == numeros_anteriores | {
+        protocolo_rh["numero"],
+        protocolo_juridico["numero"],
+    }
+    assert int(protocolos.headers["X-Total-Count"]) == len(numeros_visiveis)
     assert client.get(
         f"/protocolos/{protocolo_juridico['numero']}",
         headers=rh,
-    ).status_code == 404
-    assert client.get(
+    ).status_code == 200
+    filtrados_por_juridico = client.get(
         "/protocolos?departamento=juridico",
         headers=rh,
-    ).json() == []
+    ).json()
+    assert protocolo_juridico["numero"] in {
+        item["numero"] for item in filtrados_por_juridico
+    }
+    assert all(
+        item["departamento_origem_chave"] == "juridico"
+        or item["departamento_chave"] == "juridico"
+        for item in filtrados_por_juridico
+    )
     resumo = client.get("/dashboard/resumo", headers=rh).json()
-    assert set(resumo["por_departamento"]) <= {"rh"}
-    assert resumo["por_departamento"]["rh"] == len(numeros_anteriores) + 1
-    assert client.post(
+    expected_by_destination = {}
+    for item in protocolos.json():
+        department = item["departamento_chave"]
+        expected_by_destination[department] = expected_by_destination.get(department, 0) + 1
+    assert resumo["por_departamento"] == expected_by_destination
+    protocolos_anteriores_por_destino = sum(
+        item["departamento_chave"] == "rh" for item in protocolos_anteriores
+    )
+    assert resumo["por_departamento"]["rh"] == protocolos_anteriores_por_destino + 1
+    novo_protocolo = client.post(
         "/protocolos",
         headers=rh,
         json={
             "departamento_chave": "juridico",
-            "nome_solicitante": "Tentativa",
-            "descricao": "Não autorizado",
+            "descricao": "Solicitação entre setores",
+        },
+    )
+    assert novo_protocolo.status_code == 201
+    assert novo_protocolo.json()["departamento_origem_chave"] == "rh"
+    assert client.post(
+        "/protocolos",
+        headers=rh,
+        json={
+            "departamento_origem_chave": "ti",
+            "departamento_chave": "juridico",
+            "descricao": "Tentativa de falsificar origem",
         },
     ).status_code == 403
+    assert client.post(
+        "/protocolos",
+        headers=rh,
+        json={"departamento_chave": "rh", "descricao": "Mesmo setor"},
+    ).status_code == 400
 
 
 def test_websocket_entrega_eventos_somente_do_setor(client, auth):
@@ -176,8 +205,8 @@ def test_websocket_entrega_eventos_somente_do_setor(client, auth):
             "/protocolos",
             headers=auth,
             json={
+                "departamento_origem_chave": "ti",
                 "departamento_chave": "juridico",
-                "nome_solicitante": "Jurídico",
                 "descricao": "Evento de outro setor",
             },
         )
@@ -187,8 +216,8 @@ def test_websocket_entrega_eventos_somente_do_setor(client, auth):
             "/protocolos",
             headers=auth,
             json={
+                "departamento_origem_chave": "juridico",
                 "departamento_chave": "rh",
-                "nome_solicitante": "RH",
                 "descricao": "Evento do próprio setor",
             },
         )
@@ -197,6 +226,68 @@ def test_websocket_entrega_eventos_somente_do_setor(client, auth):
 
     assert evento["departamento"] == "rh"
     assert evento["protocolo"] == protocolo_rh.json()["numero"]
+    ticket_origem = client.post("/auth/ws-ticket", headers=rh, json={}).json()["ticket"]
+    with client.websocket_connect(f"/ws?ticket={ticket_origem}") as ws:
+        protocolo_origem_rh = client.post(
+            "/protocolos",
+            headers=auth,
+            json={
+                "departamento_origem_chave": "rh",
+                "departamento_chave": "suporte",
+                "descricao": "Evento originado no RH",
+            },
+        )
+        assert protocolo_origem_rh.status_code == 201
+        assert ws.receive_json()["protocolo"] == protocolo_origem_rh.json()["numero"]
+
+
+def test_setores_participantes_veem_protocolo_e_apenas_destino_atualiza(client, auth):
+    origem = criar_usuario(
+        client,
+        auth,
+        "origem-rh@example.com",
+        papel="atendente",
+        setor="rh",
+    )
+    destino = criar_usuario(
+        client,
+        auth,
+        "destino-juridico@example.com",
+        papel="atendente",
+        setor="juridico",
+    )
+    protocolo = client.post(
+        "/protocolos",
+        headers=auth,
+        json={
+            "departamento_origem_chave": "rh",
+            "departamento_chave": "juridico",
+            "descricao": "Solicitação entre RH e Jurídico",
+        },
+    ).json()
+
+    for participante in (origem, destino):
+        assert client.get(
+            f"/protocolos/{protocolo['numero']}",
+            headers=participante,
+        ).status_code == 200
+
+    assert client.patch(
+        f"/protocolos/{protocolo['numero']}",
+        headers=origem,
+        json={"status": "Em andamento"},
+    ).status_code == 403
+    comentario = client.post(
+        f"/protocolos/{protocolo['numero']}/comentarios",
+        headers=origem,
+        json={"comentario": "Análise inicial do RH"},
+    )
+    assert comentario.status_code == 201
+    assert client.patch(
+        f"/protocolos/{protocolo['numero']}",
+        headers=destino,
+        json={"status": "Em andamento"},
+    ).status_code == 200
 
 
 def test_usuario_sem_setor_nao_consulta_protocolos(client, auth):
@@ -263,8 +354,8 @@ def test_atribuicao_de_protocolos_e_filtro_meus_protocolos(client, auth):
         "/protocolos",
         headers=auth,
         json={
+            "departamento_origem_chave": "suporte",
             "departamento_chave": "rh",
-            "nome_solicitante": "Solicitante",
             "descricao": "Protocolo para atribuição",
         },
     ).json()
@@ -316,9 +407,8 @@ def test_comentarios_internos_e_cancelamento_preservam_historico(client, auth):
         "/protocolos",
         headers=auth,
         json={
+            "departamento_origem_chave": "ti",
             "departamento_chave": "rh",
-            "nome_solicitante": "Nome Confidencial",
-            "contato": "privado@example.com",
             "descricao": "Conteúdo privado",
         },
     ).json()

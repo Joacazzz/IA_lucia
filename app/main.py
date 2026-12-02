@@ -69,6 +69,7 @@ async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
         ws,
         is_admin=resolved_user.get("papel") == "admin",
         departamento_chave=resolved_user.get("departamento_chave"),
+        user_id=resolved_user["id"],
     )
     try:
         while True:

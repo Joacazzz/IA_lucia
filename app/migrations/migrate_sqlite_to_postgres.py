@@ -4,10 +4,12 @@ import datetime as dt
 import sqlite3
 from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import func, select, text
 
 from ..db import database
-from ..db.models import Attendant, Base, Department, Protocol, User
+from ..db.models import Attendant, Department, Protocol, User
 
 _TABLES = {
     "usuarios": (
@@ -55,7 +57,13 @@ def migrate(source: Path) -> None:
     if not source.is_file():
         raise FileNotFoundError(f"Arquivo SQLite não encontrado: {source}")
 
-    Base.metadata.create_all(database.engine)
+    project_root = Path(__file__).resolve().parents[2]
+    config = Config(str(project_root / "alembic.ini"))
+    config.set_main_option("script_location", str(project_root / "alembic"))
+    with database.engine.connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+
     with sqlite3.connect(source) as sqlite_db:
         sqlite_db.row_factory = sqlite3.Row
         tables = {
@@ -96,6 +104,12 @@ def migrate(source: Path) -> None:
                         field: _convert_value(field, row[field])
                         for field in selected
                     }
+                    if table == "protocolos":
+                        values["departamento_origem_chave"] = values["departamento_chave"]
+                        values["legacy_nome_solicitante"] = values.pop(
+                            "nome_solicitante", None
+                        )
+                        values["legacy_contato"] = values.pop("contato", None)
                     records.append(model(**values))
                 db.add_all(records)
                 db.flush()

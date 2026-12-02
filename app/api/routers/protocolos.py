@@ -59,7 +59,7 @@ def listar(
     departamento: Optional[str] = None,
     status: Optional[Status] = None,
     meus: bool = False,
-    q: Optional[str] = Query(None, max_length=100, description="Busca por nome do solicitante ou número"),
+    q: Optional[str] = Query(None, max_length=100, description="Busca na descrição ou número"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db=Depends(get_db),
@@ -67,14 +67,17 @@ def listar(
 ):
     conditions = []
     if departamento:
-        conditions.append(Protocol.departamento_chave == departamento)
+        conditions.append(or_(
+            Protocol.departamento_origem_chave == departamento,
+            Protocol.departamento_chave == departamento,
+        ))
     if status:
         conditions.append(Protocol.status == status)
     if q and q.strip():
         termo = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = f"%{termo}%"
         conditions.append(or_(
-            Protocol.nome_solicitante.ilike(pattern, escape="\\"),
+            Protocol.descricao.ilike(pattern, escape="\\"),
             Protocol.numero.ilike(pattern, escape="\\"),
         ))
     conditions.extend(protocol_filter(_user))
@@ -143,31 +146,45 @@ def criar(
     db=Depends(get_db),
     _user: dict = Depends(require_permission("protocolos.create")),
 ):
-    if _user.get("papel") != "admin" and (
-        not _user.get("departamento_chave")
-        or body.departamento_chave != _user["departamento_chave"]
-    ):
-        raise HTTPException(403, "Você só pode criar protocolos do seu setor.")
-    depto = db.scalar(
-        select(Department).where(Department.chave == body.departamento_chave)
-    )
-    if not depto:
-        raise HTTPException(400, "Departamento inválido.")
+    if _user.get("papel") == "admin":
+        origem = body.departamento_origem_chave
+        if not origem:
+            raise HTTPException(400, "Selecione o departamento de origem.")
+    else:
+        origem = _user.get("departamento_chave")
+        if not origem:
+            raise HTTPException(403, "Seu usuário precisa pertencer a um departamento.")
+        if body.departamento_origem_chave and body.departamento_origem_chave != origem:
+            raise HTTPException(403, "A origem deve ser o departamento do seu usuário.")
+
+    if origem == body.departamento_chave:
+        raise HTTPException(400, "A origem e o destino devem ser departamentos diferentes.")
+    departamentos = list(db.scalars(
+        select(Department).where(
+            Department.chave.in_([origem, body.departamento_chave]),
+            Department.ativo.is_(True),
+        )
+    ))
+    departamentos_por_chave = {item.chave: item for item in departamentos}
+    if origem not in departamentos_por_chave or body.departamento_chave not in departamentos_por_chave:
+        raise HTTPException(400, "Departamento de origem ou destino inválido/inativo.")
+    depto_destino = departamentos_por_chave[body.departamento_chave]
 
     agora = utcnow()
     p = Protocol(
         numero=None,
+        departamento_origem_chave=origem,
         departamento_chave=body.departamento_chave,
-        nome_solicitante=body.nome_solicitante,
-        contato=body.contato,
+        criado_por_user_id=_user["id"],
+        criado_por_nome=_user["nome"],
         descricao=body.descricao,
         status="Aberto",
         criado_em=agora,
         atualizado_em=agora,
-        sla_horas=depto.sla_horas,
+        sla_horas=depto_destino.sla_horas,
         sla_due_at=(
-            agora + dt.timedelta(hours=depto.sla_horas)
-            if depto.sla_horas is not None else None
+            agora + dt.timedelta(hours=depto_destino.sla_horas)
+            if depto_destino.sla_horas is not None else None
         ),
     )
     db.add(p)
@@ -178,15 +195,24 @@ def criar(
         p,
         _user,
         "created",
-        {"status": "Aberto"},
+        {
+            "status": "Aberto",
+            "origem": origem,
+            "destino": body.departamento_chave,
+        },
     )
     db.commit()
 
     background.add_task(manager.broadcast, {
         "tipo": "novo_protocolo",
-        "mensagem": f"Novo protocolo {p.numero} — {depto.nome}",
+        "mensagem": (
+            f"Nova solicitação {p.numero}: {departamentos_por_chave[origem].nome} "
+            f"→ {depto_destino.nome}"
+        ),
         "protocolo": p.numero,
         "departamento": p.departamento_chave,
+        "departamentos": [p.departamento_origem_chave, p.departamento_chave],
+        "criado_por_user_id": p.criado_por_user_id,
         "timestamp": _agora(),
     })
     return p
@@ -205,6 +231,11 @@ def atualizar(
     )
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
+    if (
+        _user.get("papel") != "admin"
+        and p.departamento_chave != _user.get("departamento_chave")
+    ):
+        raise HTTPException(403, "Somente o departamento de destino pode atualizar o protocolo.")
     campos = body.model_dump(exclude_unset=True)
     atualizacao = {}
     historicos = []
@@ -280,6 +311,8 @@ def atualizar(
         "protocolo": p.numero,
         "status": p.status,
         "departamento": p.departamento_chave,
+        "departamentos": [p.departamento_origem_chave, p.departamento_chave],
+        "criado_por_user_id": p.criado_por_user_id,
         "timestamp": _agora(),
     })
     return p

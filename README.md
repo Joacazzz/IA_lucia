@@ -19,7 +19,7 @@ app/
 ├── api/routers/            # endpoints FastAPI
 ├── core/                   # configuração, segurança e permissões RBAC
 ├── db/                     # modelos, conexão e seed do PostgreSQL
-├── migrations/             # ferramentas de migração de dados
+├── migrations/             # Alembic e ferramentas de migração de dados
 ├── services/               # serviços compartilhados, como WebSocket
 └── schemas.py              # modelos de entrada e saída da API
 frontend/                   # painel React/Vite
@@ -52,7 +52,8 @@ a documentação da API. Para parar os serviços, use `Ctrl+C` e depois
 `docker compose down`. Os dados do PostgreSQL permanecem no volume para a próxima
 execução. Para removê-los também, use `docker compose down -v`.
 
-O primeiro início cria os dados iniciais. Se `ADMIN_PASSWORD` não estiver
+O container aplica `alembic upgrade head` antes de iniciar a API. O primeiro
+início cria os dados iniciais. Se `ADMIN_PASSWORD` não estiver
 configurada, a senha aleatória do administrador inicial aparece nos logs da
 API (`docker compose logs api`); guarde-a e troque-a após o login. A chave
 gerada acima só vale enquanto a variável existir no terminal. Para manter os
@@ -91,6 +92,7 @@ python --version
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
+alembic upgrade head
 python -m pytest -q
 uvicorn app.main:app --reload
 ```
@@ -101,9 +103,9 @@ Com a API em execução:
 - Documentação interativa: <http://localhost:8000/docs>
 - Verificação de saúde: <http://localhost:8000/health>
 
-O primeiro início cria as tabelas, índices e departamentos padrão. As
-configurações `ADMIN_EMAIL` e `ADMIN_PASSWORD` são usadas somente se ainda não
-houver usuário cadastrado.
+`alembic upgrade head` cria/atualiza o schema antes do início da API. O seed
+cria departamentos, roles e administrador padrão; `ADMIN_EMAIL` e
+`ADMIN_PASSWORD` são usadas somente se ainda não houver usuário cadastrado.
 
 ### 3. Preparar e iniciar o painel
 
@@ -181,14 +183,17 @@ setor de TI ou Dev e faça login com essa conta.
 
 Usuários e roles podem ser cadastrados também nas respectivas telas do painel.
 
-O admin consulta protocolos de todos os setores. Outros papéis ficam limitados
-ao próprio setor; usuários sem setor não recebem protocolos. O dashboard, as
-rotas de detalhe e as notificações WebSocket aplicam o mesmo escopo. A API
+As solicitações são exclusivamente entre departamentos diferentes. Usuários
+abrem solicitações a partir do próprio setor; o admin escolhe origem e destino.
+Quem abriu e os dois setores participantes podem consultar e comentar; somente
+o destino ou o admin pode alterar status e atribuição. Usuários sem setor só
+veem solicitações que abriram. O dashboard, as rotas de detalhe e as
+notificações WebSocket aplicam o mesmo escopo. A API
 limita tentativas de login a cinco por combinação de IP e e-mail em uma janela
 de 15 minutos. E-mails são validados e normalizados para minúsculas.
 
-Protocolos podem ser atribuídos a atendentes ativos do mesmo setor por usuários
-com `protocolos.update`. O painel oferece o filtro “Meus protocolos”; ele
+Protocolos podem ser atribuídos a atendentes ativos do setor de destino por
+usuários do destino com `protocolos.update`. O painel oferece o filtro “Meus protocolos”; ele
 identifica o atendente pelo mesmo e-mail da conta autenticada. Sem cadastro de
 atendente com esse e-mail, a lista pessoal fica vazia. O histórico e os
 comentários são internos e seguem o mesmo escopo de setor; comentários exigem
@@ -209,7 +214,7 @@ o painel os solicita em `POST /auth/ws-ticket` e os utiliza ao abrir `/ws`.
 As notificações recebidas ficam salvas no navegador por usuário (até 100
 eventos), mas não são sincronizadas entre dispositivos. A busca parcial de
 protocolos usa índices trigram do PostgreSQL; a extensão `pg_trgm` é habilitada
-automaticamente na inicialização.
+pela migração inicial do Alembic.
 
 ### Importar dados do antigo SQLite
 

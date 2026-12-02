@@ -1,4 +1,4 @@
-"""Criação de índices e dados iniciais (executado no startup)."""
+"""Criação dos dados iniciais (executado no startup após as migrações)."""
 import logging
 import secrets
 
@@ -7,8 +7,7 @@ from ..core.rbac import ROLE_DEFAULTS
 from ..core.security import hash_password
 from . import database
 from .documents import utcnow
-from .models import Base, Department, Role, User
-from sqlalchemy import text
+from .models import Department, Role, User
 
 log = logging.getLogger("lucia")
 
@@ -26,10 +25,6 @@ DEPARTAMENTOS = [
 
 
 def init_db() -> None:
-    if database.engine.dialect.name == "postgresql":
-        with database.engine.begin() as connection:
-            connection.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
-    Base.metadata.create_all(database.engine)
     with database.SessionLocal.begin() as db:
         _seed_departamentos(db)
         _seed_roles(db)
