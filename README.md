@@ -128,7 +128,9 @@ local. O padrão é vazio e não libera origens automaticamente.
 
 Reinicie o Vite depois de alterar esse arquivo. A URL deve ser a origem da API,
 sem `/` no final. O endereço usado pelo painel em produção deve ser configurado
-separadamente.
+separadamente durante o build. Se `VITE_API_URL` estiver ausente no build de
+produção, o painel exibirá uma mensagem de configuração em vez de uma tela
+branca.
 
 ## Configuração da API
 
@@ -204,6 +206,11 @@ departamento e no total. Cancelados não entram na média de resolução.
 
 O WebSocket é autenticado por tickets de uso único, válidos por 60 segundos:
 o painel os solicita em `POST /auth/ws-ticket` e os utiliza ao abrir `/ws`.
+As notificações recebidas ficam salvas no navegador por usuário (até 100
+eventos), mas não são sincronizadas entre dispositivos. A busca parcial de
+protocolos usa índices trigram do PostgreSQL; a extensão `pg_trgm` é habilitada
+automaticamente na inicialização.
+
 ### Importar dados do antigo SQLite
 
 Se já houver dados em `lucia.db`, faça a importação **antes da primeira

@@ -1,12 +1,12 @@
-const API_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://localhost:8000" : "");
-
-if (!API_URL) {
-  throw new Error("Configure VITE_API_URL com a URL pública da API.");
-}
+const API_URL = import.meta.env.VITE_API_URL?.trim()
+  || (import.meta.env.DEV ? "http://localhost:8000" : "");
+export const API_CONFIG_ERROR = API_URL
+  ? ""
+  : "VITE_API_URL não foi configurada. Defina a URL pública da API e gere o build novamente.";
 
 const API = API_URL.replace(/\/$/, "");
 
-export const WS_URL = API.replace(/^http/, "ws") + "/ws";
+export const WS_URL = API ? API.replace(/^http/, "ws") + "/ws" : "";
 
 const KEY_TOKEN = "lucia_token";
 const KEY_USER = "lucia_user";
@@ -41,6 +41,7 @@ function errorMessage(body, fallback) {
 }
 
 async function request(path, { method = "GET", body, signal } = {}) {
+  if (!API) throw new ApiError(API_CONFIG_ERROR, 0);
   const token = session.token();
   let res;
   try {

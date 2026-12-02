@@ -8,6 +8,7 @@ from ..core.security import hash_password
 from . import database
 from .documents import utcnow
 from .models import Base, Department, Role, User
+from sqlalchemy import text
 
 log = logging.getLogger("lucia")
 
@@ -25,6 +26,9 @@ DEPARTAMENTOS = [
 
 
 def init_db() -> None:
+    if database.engine.dialect.name == "postgresql":
+        with database.engine.begin() as connection:
+            connection.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
     Base.metadata.create_all(database.engine)
     with database.SessionLocal.begin() as db:
         _seed_departamentos(db)

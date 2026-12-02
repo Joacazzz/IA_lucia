@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, session, setUnauthorizedHandler } from "./api";
+import { API_CONFIG_ERROR, api, session, setUnauthorizedHandler } from "./api";
 import LoginPage from "./components/LoginPage";
 import { useToast } from "./components/Toasts";
 import { useRealtime } from "./hooks/useRealtime";
@@ -23,6 +23,41 @@ const TITLES = {
   usuarios: "Usuários",
 };
 
+const NOTIFICATIONS_LIMIT = 100;
+
+function notificationStorageKey(email) {
+  return `lucia_notifications:${email.trim().toLowerCase()}`;
+}
+
+function readNotificationState(email) {
+  if (!email) return { notifications: [], unread: 0 };
+  try {
+    const stored = JSON.parse(localStorage.getItem(notificationStorageKey(email)) || "null");
+    if (Array.isArray(stored)) {
+      return { notifications: stored.slice(0, NOTIFICATIONS_LIMIT), unread: 0 };
+    }
+    if (!stored || !Array.isArray(stored.notifications)) {
+      return { notifications: [], unread: 0 };
+    }
+    return {
+      notifications: stored.notifications.slice(0, NOTIFICATIONS_LIMIT),
+      unread: Number.isSafeInteger(stored.unread) && stored.unread > 0 ? stored.unread : 0,
+    };
+  } catch (error) {
+    console.error("Não foi possível carregar notificações salvas.", error);
+    return { notifications: [], unread: 0 };
+  }
+}
+
+function saveNotificationState(email, state) {
+  if (!email) return;
+  try {
+    localStorage.setItem(notificationStorageKey(email), JSON.stringify(state));
+  } catch (error) {
+    console.error("Não foi possível salvar as notificações.", error);
+  }
+}
+
 export default function App() {
   const toast = useToast();
   const [token, setToken] = useState(session.token());
@@ -30,8 +65,13 @@ export default function App() {
   const [page, setPage] = useState("dashboard");
   const [deptos, setDeptos] = useState([]);
   const [abertos, setAbertos] = useState(0);
-  const [notifs, setNotifs] = useState([]);
-  const [unread, setUnread] = useState(0);
+  const notificationEmail = user?.email || "";
+  const [notificationState, setNotificationState] = useState(
+    () => readNotificationState(session.user()?.email),
+  );
+  const notificationStateRef = useRef(notificationState);
+  const notifs = notificationState.notifications;
+  const unread = notificationState.unread;
   const [online, setOnline] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const can = useCallback(
@@ -39,6 +79,7 @@ export default function App() {
     [user?.permissoes],
   );
   const reloadDeptos = useCallback(() => {
+    if (API_CONFIG_ERROR) return;
     api.get("/departamentos").then(setDeptos).catch((e) => toast(e.message, "error"));
   }, [toast]);
 
@@ -52,7 +93,13 @@ export default function App() {
   useEffect(() => { setUnauthorizedHandler(logout); }, [logout]);
 
   useEffect(() => {
-    if (!token) return;
+    const saved = readNotificationState(notificationEmail);
+    notificationStateRef.current = saved;
+    setNotificationState(saved);
+  }, [notificationEmail]);
+
+  useEffect(() => {
+    if (!token || API_CONFIG_ERROR) return;
     api.get("/auth/me")
       .then((freshUser) => {
         session.save(token, freshUser);
@@ -71,7 +118,7 @@ export default function App() {
 
   // Departamentos mudam raramente: uma busca por sessão.
   useEffect(() => {
-    if (!token || !can("departamentos.read")) return;
+    if (!token || API_CONFIG_ERROR || !can("departamentos.read")) return;
     reloadDeptos();
   }, [token, can, reloadDeptos]);
 
@@ -79,22 +126,46 @@ export default function App() {
 
   // Contador do menu: 1 linha de resposta, o total vem no header.
   useEffect(() => {
-    if (!token || !can("protocolos.read")) return;
+    if (!token || API_CONFIG_ERROR || !can("protocolos.read")) return;
     api.list("/protocolos?status=Aberto&limit=1").then((r) => setAbertos(r.total)).catch(() => {});
   }, [token, refreshKey, can]);
 
   // Eventos em tempo real: agrupa rajadas num único refresh (500 ms).
   const timer = useRef();
   const onEvent = useCallback((ev) => {
-    setNotifs((n) => [{ ...ev, id: crypto.randomUUID() }, ...n].slice(0, 100));
-    setUnread((u) => u + 1);
+    const updated = {
+      notifications: [
+        { ...ev, id: crypto.randomUUID() },
+        ...notificationStateRef.current.notifications,
+      ].slice(0, NOTIFICATIONS_LIMIT),
+      unread: notificationStateRef.current.unread + 1,
+    };
+    notificationStateRef.current = updated;
+    setNotificationState(updated);
+    saveNotificationState(notificationEmail, updated);
     toast(ev.mensagem, "info");
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setRefreshKey((k) => k + 1), 500);
-  }, [toast]);
+  }, [notificationEmail, toast]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  useRealtime(can("protocolos.read") ? token : null, onEvent, setOnline);
+  useRealtime(!API_CONFIG_ERROR && can("protocolos.read") ? token : null, onEvent, setOnline);
+
+  const go = (p) => {
+    setPage(p);
+    if (p === "notificacoes") {
+      const updated = { ...notificationStateRef.current, unread: 0 };
+      notificationStateRef.current = updated;
+      setNotificationState(updated);
+      saveNotificationState(notificationEmail, updated);
+    }
+  };
+  const clearNotifications = () => {
+    const updated = { notifications: [], unread: 0 };
+    notificationStateRef.current = updated;
+    setNotificationState(updated);
+    saveNotificationState(notificationEmail, updated);
+  };
 
   const canManageRoles = can("roles.read")
     && ["ti", "dev"].includes(user?.departamento_chave);
@@ -113,9 +184,23 @@ export default function App() {
     if (nav.length && !nav.some((item) => item.id === page)) setPage(nav[0].id);
   }, [page, user, nav.length]);
 
+  if (API_CONFIG_ERROR) {
+    return (
+      <main className="login-wrap">
+        <section className="login-card" role="alert">
+          <div className="login-logo">Configuração necessária</div>
+          <div className="login-sub">O painel não consegue localizar a API.</div>
+          <div className="login-err">{API_CONFIG_ERROR}</div>
+          <div className="login-hint">
+            Configure <code>VITE_API_URL</code> com a URL da API e gere o build do
+            frontend novamente.
+          </div>
+        </section>
+      </main>
+    );
+  }
   if (!token) return <LoginPage onLogin={login} />;
 
-  const go = (p) => { setPage(p); if (p === "notificacoes") setUnread(0); };
   const bump = () => setRefreshKey((k) => k + 1);
 
   return (
@@ -174,7 +259,7 @@ export default function App() {
             {page === "departamentos" && can("departamentos.read") && <Departamentos deptos={deptos} canUpdate={can("departamentos.update")} onUpdated={reloadDeptos} />}
             {page === "roles" && canManageRoles && <Roles />}
             {page === "usuarios" && can("usuarios.read") && <Usuarios deptos={deptos} />}
-            {page === "notificacoes" && <Notificacoes notifs={notifs} clear={() => setNotifs([])} />}
+            {page === "notificacoes" && <Notificacoes notifs={notifs} clear={clearNotifications} />}
             {!nav.some((item) => item.id === page) && <div className="empty-text">Seu papel não possui acesso a esta área.</div>}
         </div>
       </div>

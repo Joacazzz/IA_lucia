@@ -2,7 +2,7 @@ import datetime as dt
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import Date, cast, func, select
 
 from ...core.access import protocol_filter
 from ...core.config import settings
@@ -40,16 +40,39 @@ def resumo(
     inicio_utc = (
         dt.datetime.combine(dias[0], dt.time.min, tzinfo=_TZ).astimezone(dt.timezone.utc).replace(tzinfo=None)
     )
-    contagem = dict.fromkeys(dias, 0)
-    datas = db.scalars(
-        select(Protocol.criado_em).where(
-            *conditions, Protocol.criado_em >= inicio_utc
-        )
+    fim_utc = (
+        dt.datetime.combine(hoje + dt.timedelta(days=1), dt.time.min, tzinfo=_TZ)
+        .astimezone(dt.timezone.utc)
+        .replace(tzinfo=None)
     )
-    for criado in datas:
-        local = criado.replace(tzinfo=dt.timezone.utc).astimezone(_TZ).date()
-        if local in contagem:
-            contagem[local] += 1
+    contagem = dict.fromkeys(dias, 0)
+    if db.bind.dialect.name == "postgresql":
+        data_local = cast(
+            func.timezone(_TZ.key, func.timezone("UTC", Protocol.criado_em)),
+            Date,
+        )
+        totais_por_dia = db.execute(
+            select(data_local, func.count())
+            .where(
+                *conditions,
+                Protocol.criado_em >= inicio_utc,
+                Protocol.criado_em < fim_utc,
+            )
+            .group_by(data_local)
+        )
+        for data, total in totais_por_dia:
+            if data in contagem:
+                contagem[data] = total
+    else:
+        datas = db.scalars(
+            select(Protocol.criado_em).where(
+                *conditions, Protocol.criado_em >= inicio_utc, Protocol.criado_em < fim_utc
+            )
+        )
+        for criado in datas:
+            local = criado.replace(tzinfo=dt.timezone.utc).astimezone(_TZ).date()
+            if local in contagem:
+                contagem[local] += 1
 
     recentes = list(db.scalars(
         select(Protocol)

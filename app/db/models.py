@@ -66,12 +66,24 @@ class Protocol(Base):
         Index("ix_protocolos_criado_id", "criado_em", "id"),
         Index("ix_protocolos_status_criado", "status", "criado_em"),
         Index("ix_protocolos_status_sla", "status", "sla_due_at"),
+        Index(
+            "ix_protocolos_nome_trgm",
+            "nome_solicitante",
+            postgresql_using="gin",
+            postgresql_ops={"nome_solicitante": "gin_trgm_ops"},
+        ),
+        Index(
+            "ix_protocolos_numero_trgm",
+            "numero",
+            postgresql_using="gin",
+            postgresql_ops={"numero": "gin_trgm_ops"},
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     numero: Mapped[str | None] = mapped_column(String(40), unique=True, index=True, nullable=True)
     departamento_chave: Mapped[str] = mapped_column(String(40), index=True)
-    nome_solicitante: Mapped[str] = mapped_column(String(200), index=True)
+    nome_solicitante: Mapped[str] = mapped_column(String(200))
     contato: Mapped[str] = mapped_column(String(200), default="")
     descricao: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(40), index=True)

@@ -70,7 +70,7 @@ def listar(
         conditions.append(Protocol.departamento_chave == departamento)
     if status:
         conditions.append(Protocol.status == status)
-    if q:
+    if q and q.strip():
         termo = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = f"%{termo}%"
         conditions.append(or_(
