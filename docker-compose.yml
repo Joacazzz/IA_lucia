@@ -1,10 +1,16 @@
 services:
-  mongo:
-    image: mongo:8.0
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: lucia
+      POSTGRES_USER: lucia
+      POSTGRES_PASSWORD: lucia
+    ports:
+      - "5432:5432"
     volumes:
-      - mongo_data:/data/db
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      test: ["CMD-SHELL", "pg_isready -U lucia -d lucia"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -14,14 +20,13 @@ services:
       context: .
       dockerfile: Dockerfile
     environment:
-      MONGODB_URI: mongodb://mongo:27017
-      MONGODB_DATABASE: lucia
+      DATABASE_URL: postgresql+psycopg://lucia:lucia@postgres:5432/lucia
       SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY antes de iniciar}
       CORS_ORIGINS: http://localhost:5173
     ports:
       - "8000:8000"
     depends_on:
-      mongo:
+      postgres:
         condition: service_healthy
 
   frontend:
@@ -36,4 +41,4 @@ services:
       - api
 
 volumes:
-  mongo_data:
+  postgres_data:

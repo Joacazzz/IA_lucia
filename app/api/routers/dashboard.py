@@ -2,11 +2,13 @@ import datetime as dt
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends
+from sqlalchemy import func, select
 
 from ...core.access import protocol_filter
 from ...core.config import settings
 from ...core.security import require_permission
 from ...db.database import get_db
+from ...db.models import Protocol
 from ...schemas import DiaTotal, ResumoOut
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
@@ -19,17 +21,19 @@ def resumo(
     _user: dict = Depends(require_permission("dashboard.read")),
 ):
     """Retorna em uma requisição os totais necessários para o dashboard."""
-    filtro_setor = protocol_filter(_user)
-    status_resultado = db.protocolos.aggregate([
-        {"$match": filtro_setor},
-        {"$group": {"_id": "$status", "total": {"$sum": 1}}},
-    ])
-    depto_resultado = db.protocolos.aggregate([
-        {"$match": filtro_setor},
-        {"$group": {"_id": "$departamento_chave", "total": {"$sum": 1}}},
-    ])
-    por_status = {item["_id"]: item["total"] for item in status_resultado}
-    por_depto = {item["_id"]: item["total"] for item in depto_resultado}
+    conditions = protocol_filter(_user)
+    status_resultado = db.execute(
+        select(Protocol.status, func.count())
+        .where(*conditions)
+        .group_by(Protocol.status)
+    )
+    depto_resultado = db.execute(
+        select(Protocol.departamento_chave, func.count())
+        .where(*conditions)
+        .group_by(Protocol.departamento_chave)
+    )
+    por_status = {status: total for status, total in status_resultado}
+    por_depto = {department: total for department, total in depto_resultado}
 
     hoje = dt.datetime.now(_TZ).date()
     dias = [hoje - dt.timedelta(days=i) for i in range(6, -1, -1)]
@@ -37,50 +41,56 @@ def resumo(
         dt.datetime.combine(dias[0], dt.time.min, tzinfo=_TZ).astimezone(dt.timezone.utc).replace(tzinfo=None)
     )
     contagem = dict.fromkeys(dias, 0)
-    filtro_periodo = protocol_filter(_user, {"criado_em": {"$gte": inicio_utc}})
-    for doc in db.protocolos.find(filtro_periodo, {"criado_em": 1, "_id": 0}):
-        criado = doc["criado_em"]
+    datas = db.scalars(
+        select(Protocol.criado_em).where(
+            *conditions, Protocol.criado_em >= inicio_utc
+        )
+    )
+    for criado in datas:
         local = criado.replace(tzinfo=dt.timezone.utc).astimezone(_TZ).date()
         if local in contagem:
             contagem[local] += 1
 
-    recentes = list(
-        db.protocolos.find(filtro_setor).sort([("criado_em", -1), ("id", -1)]).limit(5)
-    )
+    recentes = list(db.scalars(
+        select(Protocol)
+        .where(*conditions)
+        .order_by(Protocol.criado_em.desc(), Protocol.id.desc())
+        .limit(5)
+    ))
 
     agora_utc = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
-    filtro_atrasados = protocol_filter(
-        _user,
-        {
-            "status": {"$nin": ["Resolvido", "Cancelado"]},
-            "sla_due_at": {"$lte": agora_utc},
-        },
+    atrasados_resultado = db.execute(
+        select(Protocol.departamento_chave, func.count())
+        .where(
+            *conditions,
+            Protocol.status.not_in(["Resolvido", "Cancelado"]),
+            Protocol.sla_due_at <= agora_utc,
+        )
+        .group_by(Protocol.departamento_chave)
     )
-    atrasados_por_depto = {}
-    for protocolo in db.protocolos.find(
-        filtro_atrasados,
-        {"departamento_chave": 1, "_id": 0},
-    ):
-        chave = protocolo["departamento_chave"]
-        atrasados_por_depto[chave] = atrasados_por_depto.get(chave, 0) + 1
+    atrasados_por_depto = {
+        department: total for department, total in atrasados_resultado
+    }
 
-    resolvidos = db.protocolos.find(
-        protocol_filter(
-            _user,
-            {"status": "Resolvido", "resolvido_em": {"$exists": True}},
-        ),
-        {"departamento_chave": 1, "criado_em": 1, "resolvido_em": 1, "_id": 0},
+    resolvidos = db.execute(
+        select(
+            Protocol.departamento_chave,
+            Protocol.criado_em,
+            Protocol.resolvido_em,
+        ).where(
+            *conditions,
+            Protocol.status == "Resolvido",
+            Protocol.resolvido_em.is_not(None),
+        )
     )
     tempos_por_depto = {}
-    for protocolo in resolvidos:
-        criado = protocolo["criado_em"]
-        resolvido = protocolo["resolvido_em"]
+    for department, criado, resolvido in resolvidos:
         if criado.tzinfo is not None:
             criado = criado.astimezone(dt.timezone.utc).replace(tzinfo=None)
         if resolvido.tzinfo is not None:
             resolvido = resolvido.astimezone(dt.timezone.utc).replace(tzinfo=None)
         horas = max(0, (resolvido - criado).total_seconds() / 3600)
-        tempos_por_depto.setdefault(protocolo["departamento_chave"], []).append(horas)
+        tempos_por_depto.setdefault(department, []).append(horas)
 
     medias_por_depto = {
         chave: round(sum(tempos) / len(tempos), 2)

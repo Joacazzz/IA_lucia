@@ -1,8 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from ...core.security import hash_password, require_permission, resolve_user
 from ...db.database import get_db
-from ...db.documents import next_id, utcnow
+from ...db.documents import utcnow
+from ...db.models import Department, Role, User
 from ...schemas import UsuarioIn, UsuarioOut
 
 router = APIRouter(prefix="/usuarios", tags=["Usuários"])
@@ -15,7 +18,9 @@ def listar(
 ):
     return [
         resolve_user(user, db)
-        for user in db.usuarios.find({"ativo": True}).sort("id", 1)
+        for user in db.scalars(
+            select(User).where(User.ativo.is_(True)).order_by(User.id)
+        )
     ]
 
 
@@ -25,24 +30,32 @@ def criar(
     db=Depends(get_db),
     _user: dict = Depends(require_permission("usuarios.create")),
 ):
-    if db.usuarios.find_one({"email": body.email}, {"_id": 1}):
+    if db.scalar(select(User.id).where(User.email == body.email)):
         raise HTTPException(400, "E-mail já cadastrado.")
-    if not db.roles.find_one({"chave": body.papel, "ativo": True}, {"_id": 1}):
+    if not db.scalar(
+        select(Role.id).where(Role.chave == body.papel, Role.ativo.is_(True))
+    ):
         raise HTTPException(400, "Role inválida ou inativa.")
     setor = body.departamento_chave or None
-    if setor and not db.departamentos.find_one(
-        {"chave": setor, "ativo": True}, {"_id": 1}
+    if setor and not db.scalar(
+        select(Department.id).where(
+            Department.chave == setor, Department.ativo.is_(True)
+        )
     ):
         raise HTTPException(400, "Setor inválido ou inativo.")
-    u = {
-        "id": next_id("usuarios"),
-        "nome": body.nome,
-        "email": body.email,
-        "senha_hash": hash_password(body.senha),
-        "papel": body.papel,
-        "departamento_chave": setor,
-        "ativo": True,
-        "criado_em": utcnow(),
-    }
-    db.usuarios.insert_one(u)
+    u = User(
+        nome=body.nome,
+        email=body.email,
+        senha_hash=hash_password(body.senha),
+        papel=body.papel,
+        departamento_chave=setor,
+        ativo=True,
+        criado_em=utcnow(),
+    )
+    db.add(u)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(400, "E-mail já cadastrado.") from exc
     return resolve_user(u, db)

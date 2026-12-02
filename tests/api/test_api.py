@@ -156,14 +156,20 @@ def test_dashboard_resumo(client, auth):
 
 
 def test_dashboard_mede_atrasos_e_tempo_medio_de_resolucao(client, auth):
-    from app.db.database import db
+    from sqlalchemy import select
 
-    anteriores = list(db.protocolos.find(
-        {"status": "Resolvido", "resolvido_em": {"$exists": True}},
-        {"criado_em": 1, "resolvido_em": 1, "_id": 0},
-    ))
+    from app.db import database
+    from app.db.models import Protocol
+
+    with database.SessionLocal() as db:
+        anteriores = list(db.scalars(
+            select(Protocol).where(
+                Protocol.status == "Resolvido",
+                Protocol.resolvido_em.is_not(None),
+            )
+        ))
     soma_anterior = sum(
-        (item["resolvido_em"] - item["criado_em"]).total_seconds() / 3600
+        (item.resolvido_em - item.criado_em).total_seconds() / 3600
         for item in anteriores
     )
     assert client.patch(
@@ -181,18 +187,15 @@ def test_dashboard_mede_atrasos_e_tempo_medio_de_resolucao(client, auth):
     assert resposta_resolvido.status_code == 200
 
     agora = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
-    db.protocolos.update_one(
-        {"id": atrasado["id"]},
-        {"$set": {"criado_em": agora - dt.timedelta(hours=4),
-                  "sla_due_at": agora - dt.timedelta(hours=2)}},
-    )
     resolvido_em = dt.datetime.fromisoformat(
         resposta_resolvido.json()["resolvido_em"]
     ).astimezone(dt.timezone.utc).replace(tzinfo=None)
-    db.protocolos.update_one(
-        {"id": resolvido["id"]},
-        {"$set": {"criado_em": resolvido_em - dt.timedelta(hours=5)}},
-    )
+    with database.SessionLocal.begin() as db:
+        atrasado_obj = db.get(Protocol, atrasado["id"])
+        atrasado_obj.criado_em = agora - dt.timedelta(hours=4)
+        atrasado_obj.sla_due_at = agora - dt.timedelta(hours=2)
+        resolvido_obj = db.get(Protocol, resolvido["id"])
+        resolvido_obj.criado_em = resolvido_em - dt.timedelta(hours=5)
 
     resumo = client.get("/dashboard/resumo", headers=auth).json()
     assert resumo["atrasados_por_departamento"]["dev"] == 1
@@ -242,7 +245,12 @@ def test_websocket_exige_ticket_de_uso_unico_e_recebe_broadcast(client, auth):
             pass
 
 
-def test_legacy_database_url_is_rejected():
+def test_postgresql_database_url_is_supported():
     from app.core.config import Settings
-    with pytest.raises(ValueError):
-        Settings(DATABASE_URL="postgresql://u:p@h/db", SECRET_KEY="")
+
+    settings = Settings(
+        _env_file=None,
+        DATABASE_URL="postgresql+psycopg://u:p@localhost/db",
+        SECRET_KEY="test-secret",
+    )
+    assert settings.DATABASE_URL.startswith("postgresql+psycopg://")
