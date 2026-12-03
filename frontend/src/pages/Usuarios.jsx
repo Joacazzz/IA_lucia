@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import Modal from "../components/Modal";
 import { useToast } from "../components/Toasts";
 
 const EMPTY_FORM = {
@@ -10,11 +11,15 @@ const EMPTY_FORM = {
   departamento_chave: "",
 };
 
-export default function Usuarios({ deptos }) {
+export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpdated }) {
   const toast = useToast();
   const [usuarios, setUsuarios] = useState([]);
   const [roles, setRoles] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [editing, setEditing] = useState(null);
+  const [editForm, setEditForm] = useState(null);
+  const [resetting, setResetting] = useState(null);
+  const [newPassword, setNewPassword] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -48,6 +53,75 @@ export default function Usuarios({ deptos }) {
     }
   }
 
+  function startEditing(account) {
+    setEditing(account);
+    setEditForm({
+      nome: account.nome,
+      email: account.email,
+      papel: account.papel,
+      departamento_chave: account.departamento_chave || "",
+    });
+  }
+
+  async function saveUser(event) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      const payload = {
+        ...editForm,
+        departamento_chave: editForm.departamento_chave || null,
+      };
+      const updated = await api.patch(`/usuarios/${editing.id}`, payload);
+      setUsuarios((current) => current.map((account) => account.id === updated.id ? updated : account));
+      toast("Usuário atualizado.");
+      const accountChanged = editing.id === user?.id;
+      const accessChanged = payload.email.trim().toLowerCase() !== editing.email
+        || payload.papel !== editing.papel
+        || payload.departamento_chave !== (editing.departamento_chave || null);
+      setEditing(null);
+      if (accountChanged) {
+        onUserUpdated(updated);
+        if (accessChanged) onLogout();
+      }
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleActive(account) {
+    const active = !account.ativo;
+    if (!active && !window.confirm(`Desativar a conta de ${account.nome}?`)) return;
+    setSaving(true);
+    try {
+      const updated = await api.patch(`/usuarios/${account.id}`, { ativo: active });
+      setUsuarios((current) => current.map((item) => item.id === updated.id ? updated : item));
+      toast(active ? "Usuário reativado." : "Usuário desativado.");
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function resetPassword(event) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await api.post(`/usuarios/${resetting.id}/reset-senha`, { senha_nova: newPassword });
+      toast("Senha redefinida. O usuário precisará entrar novamente.");
+      const resetOwnAccount = resetting.id === user?.id;
+      setResetting(null);
+      setNewPassword("");
+      if (resetOwnAccount) onLogout();
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (loading) return <div className="loading-line">Carregando usuários…</div>;
 
   return (
@@ -56,21 +130,46 @@ export default function Usuarios({ deptos }) {
         <div className="card-hd">
           <div>
             <div className="card-title">Usuários</div>
-            <div className="card-sub">{usuarios.length} usuário(s) ativo(s)</div>
+            <div className="card-sub">
+              {usuarios.filter((account) => account.ativo).length} ativo(s) · {usuarios.length} conta(s)
+            </div>
           </div>
         </div>
         {usuarios.length === 0 ? (
           <div className="empty"><div className="empty-text">Nenhum usuário cadastrado</div></div>
         ) : (
           <div className="role-list">
-            {usuarios.map((usuario) => (
-              <article className="role-item" key={usuario.id}>
-                <div className="role-item-head"><strong>{usuario.nome}</strong></div>
-                <p>{usuario.email}</p>
-                <div className="card-sub">
-                  {usuario.papel_nome || usuario.papel}
-                  {usuario.departamento_chave ? ` · ${usuario.departamento_chave}` : ""}
+            {usuarios.map((account) => (
+              <article className="role-item" key={account.id}>
+                <div className="role-item-head">
+                  <strong>{account.nome}</strong>
+                  <span style={{ color: account.ativo ? "var(--grn)" : "var(--t3)" }}>
+                    {account.ativo ? "Ativo" : "Inativo"}
+                  </span>
                 </div>
+                <p>{account.email}</p>
+                <div className="card-sub">
+                  {account.papel_nome || account.papel}
+                  {account.departamento_chave ? ` · ${account.departamento_chave}` : " · Sem setor"}
+                </div>
+                {canUpdate && (
+                  <div className="filters" style={{ marginTop: 10 }}>
+                    <button className="btn btn-ghost btn-sm" onClick={() => startEditing(account)}>Editar</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => {
+                      setResetting(account);
+                      setNewPassword("");
+                    }}>Redefinir senha</button>
+                    {account.id !== user?.id && (
+                      <button
+                        className={account.ativo ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"}
+                        onClick={() => toggleActive(account)}
+                        disabled={saving}
+                      >
+                        {account.ativo ? "Desativar" : "Reativar"}
+                      </button>
+                    )}
+                  </div>
+                )}
               </article>
             ))}
           </div>
@@ -119,6 +218,81 @@ export default function Usuarios({ deptos }) {
           </button>
         </form>
       </section>
+      {editing && editForm && (
+        <Modal
+          title={`Editar usuário: ${editing.nome}`}
+          onClose={() => setEditing(null)}
+          footer={<>
+            <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>Cancelar</button>
+            <button className="btn btn-primary btn-sm" type="submit" form="edit-user-form" disabled={saving}>
+              {saving ? "Salvando…" : "Salvar alterações"}
+            </button>
+          </>}
+        >
+          <form id="edit-user-form" className="role-form" onSubmit={saveUser}>
+            <div className="fg">
+              <label className="fl" htmlFor="edit-user-name">Nome *</label>
+              <input id="edit-user-name" className="fi" required value={editForm.nome}
+                     onChange={(event) => setEditForm((current) => ({ ...current, nome: event.target.value }))} />
+            </div>
+            <div className="fg">
+              <label className="fl" htmlFor="edit-user-email">E-mail *</label>
+              <input id="edit-user-email" className="fi" type="email" required value={editForm.email}
+                     onChange={(event) => setEditForm((current) => ({ ...current, email: event.target.value }))} />
+            </div>
+            <div className="fg">
+              <label className="fl" htmlFor="edit-user-role">Role *</label>
+              <select id="edit-user-role" className="fs" required value={editForm.papel}
+                      onChange={(event) => setEditForm((current) => ({ ...current, papel: event.target.value }))}>
+                {!roles.some((role) => role.chave === editForm.papel) && (
+                  <option value={editForm.papel}>{editing.papel_nome || editForm.papel} (inativa)</option>
+                )}
+                {roles.map((role) => <option key={role.chave} value={role.chave}>{role.nome}</option>)}
+              </select>
+            </div>
+            <div className="fg">
+              <label className="fl" htmlFor="edit-user-sector">Setor</label>
+              <select id="edit-user-sector" className="fs" value={editForm.departamento_chave}
+                      onChange={(event) => setEditForm((current) => ({ ...current, departamento_chave: event.target.value }))}>
+                <option value="">Sem setor</option>
+                {deptos.map((department) => (
+                  <option key={department.chave} value={department.chave}>{department.nome}</option>
+                ))}
+              </select>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {resetting && (
+        <Modal
+          title={`Redefinir senha: ${resetting.nome}`}
+          onClose={() => setResetting(null)}
+          footer={<>
+            <button className="btn btn-ghost btn-sm" onClick={() => setResetting(null)}>Cancelar</button>
+            <button className="btn btn-primary btn-sm" type="submit" form="reset-user-form" disabled={saving || newPassword.length < 8}>
+              {saving ? "Salvando…" : "Redefinir senha"}
+            </button>
+          </>}
+        >
+          <form id="reset-user-form" className="role-form" onSubmit={resetPassword}>
+            <div className="fg">
+              <label className="fl" htmlFor="reset-user-password">Nova senha *</label>
+              <input
+                id="reset-user-password"
+                className="fi"
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={72}
+                required
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+              />
+            </div>
+            <div className="card-sub">As sessões existentes serão encerradas.</div>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 }

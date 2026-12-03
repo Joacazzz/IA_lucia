@@ -76,14 +76,14 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
           <div className="empty"><div className="empty-icon">📋</div><div className="empty-text">Nenhum protocolo encontrado</div></div>
         ) : (
           <table style={{ opacity: loading ? 0.6 : 1 }}>
-            <thead><tr><th>Número</th><th>Solicitante</th><th>Origem → destino</th><th>Atendente</th><th>Status</th><th>SLA</th><th>Data</th><th></th></tr></thead>
+            <thead><tr><th>Número</th><th>Solicitante</th><th>Origem → destino</th><th>Responsável</th><th>Status</th><th>SLA</th><th>Data</th><th></th></tr></thead>
             <tbody>
               {data.items.map((p) => (
                 <tr key={p.numero}>
                   <td><span className="mono">{p.numero}</span></td>
                   <td style={{ color: "var(--t)" }}>{p.criado_por_nome || "—"}</td>
                   <td><span className="depto-tag">{deptoLabel(deptosByKey, p.departamento_origem_chave)} → {deptoLabel(deptosByKey, p.departamento_chave)}</span></td>
-                  <td>{p.assigned_atendente_nome || "—"}</td>
+                  <td>{p.responsavel_nome || "—"}</td>
                   <td><StatusBadge status={p.status} /></td>
                   <td>{p.sla_due_at ? (
                     ["Resolvido", "Cancelado"].includes(p.status) ? "Encerrado" : (
@@ -129,8 +129,8 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
 function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSaved }) {
   const toast = useToast();
   const [status, setStatus] = useState(proto.status);
-  const [atendenteId, setAtendenteId] = useState(String(proto.assigned_atendente_id ?? ""));
-  const [atendentes, setAtendentes] = useState([]);
+  const [responsavelId, setResponsavelId] = useState(String(proto.responsavel_user_id ?? ""));
+  const [responsaveis, setResponsaveis] = useState([]);
   const [historico, setHistorico] = useState([]);
   const [comentario, setComentario] = useState("");
   const [historyKey, setHistoryKey] = useState(0);
@@ -138,8 +138,8 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
 
   useEffect(() => {
     if (!canUpdate) return;
-    api.get(`/protocolos/atendentes-disponiveis?departamento=${encodeURIComponent(proto.departamento_chave)}`)
-      .then(setAtendentes)
+    api.get(`/protocolos/responsaveis-disponiveis?departamento=${encodeURIComponent(proto.departamento_chave)}`)
+      .then(setResponsaveis)
       .catch((e) => toast(e.message, "error"));
   }, [canUpdate, proto.departamento_chave, toast]);
 
@@ -167,8 +167,8 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
   async function salvar() {
     const body = {};
     if (status !== proto.status) body.status = status;
-    if (atendenteId !== String(proto.assigned_atendente_id ?? "")) {
-      body.assigned_atendente_id = atendenteId ? Number(atendenteId) : null;
+    if (responsavelId !== String(proto.responsavel_user_id ?? "")) {
+      body.responsavel_user_id = responsavelId ? Number(responsavelId) : null;
     }
     if (!Object.keys(body).length) return onClose();
     if (body.status === "Cancelado" && !window.confirm("Cancelar este protocolo? O histórico será mantido.")) return;
@@ -208,15 +208,15 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
       {row("Abertura", fmtDate(proto.criado_em))}
       {row("Atualização", fmtDate(proto.atualizado_em))}
       {row("Descrição", <span style={{ whiteSpace: "pre-wrap" }}>{proto.descricao}</span>)}
-      {row("Atendente", canUpdate ? (
-        <select className="fs" value={atendenteId} onChange={(e) => setAtendenteId(e.target.value)} style={{ width: "auto" }}>
+      {row("Responsável", canUpdate ? (
+        <select className="fs" value={responsavelId} onChange={(e) => setResponsavelId(e.target.value)} style={{ width: "auto" }}>
           <option value="">Sem atribuição</option>
-          {proto.assigned_atendente_id && !atendentes.some((a) => a.id === proto.assigned_atendente_id) && (
-            <option value={proto.assigned_atendente_id}>{proto.assigned_atendente_nome || "Atendente atual (inativo)"}</option>
+          {proto.responsavel_user_id && !responsaveis.some((a) => a.id === proto.responsavel_user_id) && (
+            <option value={proto.responsavel_user_id}>{proto.responsavel_nome || "Usuário atual (inativo)"}</option>
           )}
-          {atendentes.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}
+          {responsaveis.map((responsavel) => <option key={responsavel.id} value={responsavel.id}>{responsavel.nome}</option>)}
         </select>
-      ) : proto.assigned_atendente_nome || "—")}
+      ) : proto.responsavel_nome || "—")}
       {row("Status", canUpdate ? (
         <select className="fs" value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: "auto" }}>
           {STATUSES.map((s) => <option key={s}>{s}</option>)}

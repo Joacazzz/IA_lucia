@@ -28,9 +28,18 @@ def verify_password(plain: str, hashed: str) -> bool:
     return _pwd.verify(plain[:72], hashed)
 
 
-def create_token(email: str, papel: str) -> str:
+def create_token(email: str, papel: str, auth_version: int = 0) -> str:
     exp = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=settings.TOKEN_HORAS)
-    return jwt.encode({"sub": email, "papel": papel, "exp": exp}, settings.SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode(
+        {
+            "sub": email,
+            "papel": papel,
+            "auth_version": auth_version,
+            "exp": exp,
+        },
+        settings.SECRET_KEY,
+        algorithm=ALGORITHM,
+    )
 
 
 def decode_token(token: str) -> Optional[dict]:
@@ -97,7 +106,7 @@ def get_current_user(
     if not email:
         raise _unauthorized()
     user = db.scalar(select(User).where(User.email == email, User.ativo.is_(True)))
-    if not user:
+    if not user or payload.get("auth_version", 0) != user.auth_version:
         raise _unauthorized()
     return resolve_user(user, db)
 

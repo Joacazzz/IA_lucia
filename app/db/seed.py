@@ -52,8 +52,11 @@ def _seed_roles(db) -> None:
         role = db.query(Role).filter_by(chave=chave).first()
         if role:
             if chave == "admin":
-                if role.sistema and "departamentos.update" not in role.permissoes:
-                    role.permissoes = [*role.permissoes, "departamentos.update"]
+                if role.sistema:
+                    required = {"departamentos.update", "usuarios.update"}
+                    missing = required.difference(role.permissoes)
+                    if missing:
+                        role.permissoes = [*role.permissoes, *sorted(missing)]
             continue
         db.add(Role(
             chave=chave,

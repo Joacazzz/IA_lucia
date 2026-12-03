@@ -3,7 +3,6 @@ import { API_CONFIG_ERROR, api, session, setUnauthorizedHandler } from "./api";
 import LoginPage from "./components/LoginPage";
 import { useToast } from "./components/Toasts";
 import { useRealtime } from "./hooks/useRealtime";
-import Atendentes from "./pages/Atendentes";
 import Departamentos from "./pages/Departamentos";
 import Notificacoes from "./pages/Notificacoes";
 import Protocolos from "./pages/Protocolos";
@@ -16,7 +15,6 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 const TITLES = {
   dashboard: "Visão geral",
   protocolos: "Protocolos",
-  atendentes: "Atendentes",
   departamentos: "Departamentos",
   notificacoes: "Notificações",
   roles: "Roles e permissões",
@@ -172,7 +170,6 @@ export default function App() {
   const nav = [
     { id: "dashboard", icon: "◈", label: "Dashboard", permission: "dashboard.read" },
     { id: "protocolos", icon: "📋", label: "Protocolos", permission: "protocolos.read", badge: abertos || null },
-    { id: "atendentes", icon: "👤", label: "Atendentes", permission: "atendentes.read" },
     { id: "departamentos", icon: "🏢", label: "Departamentos", permission: "departamentos.read" },
     { id: "roles", icon: "🔐", label: "Roles e permissões", permission: "roles.read", sector: true },
     { id: "usuarios", icon: "👥", label: "Usuários", permission: "usuarios.read" },
@@ -255,10 +252,20 @@ export default function App() {
             {page === "dashboard" && can("dashboard.read") && <Dashboard deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} />}
           </Suspense>
             {page === "protocolos" && can("protocolos.read") && <Protocolos deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} onChanged={bump} permissions={user?.permissoes || []} user={user} />}
-            {page === "atendentes" && can("atendentes.read") && <Atendentes deptos={deptos} deptosByKey={deptosByKey} canCreate={can("atendentes.create")} canDelete={can("atendentes.delete")} />}
             {page === "departamentos" && can("departamentos.read") && <Departamentos deptos={deptos} canUpdate={can("departamentos.update")} onUpdated={reloadDeptos} />}
             {page === "roles" && canManageRoles && <Roles />}
-            {page === "usuarios" && can("usuarios.read") && <Usuarios deptos={deptos} />}
+            {page === "usuarios" && can("usuarios.read") && (
+              <Usuarios
+                deptos={deptos}
+                canUpdate={can("usuarios.update")}
+                user={user}
+                onLogout={logout}
+                onUserUpdated={(updated) => {
+                  session.save(token, updated);
+                  setUser(updated);
+                }}
+              />
+            )}
             {page === "notificacoes" && <Notificacoes notifs={notifs} clear={clearNotifications} />}
             {!nav.some((item) => item.id === page) && <div className="empty-text">Seu papel não possui acesso a esta área.</div>}
         </div>

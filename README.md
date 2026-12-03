@@ -2,7 +2,7 @@
 
 Aplicação para registrar e acompanhar solicitações de atendimento. O projeto tem
 uma API em FastAPI e um painel em React/Vite, com dashboard, protocolos,
-atendentes, departamentos e notificações em tempo real.
+usuários, departamentos e notificações em tempo real.
 
 ## Requisitos
 
@@ -169,7 +169,7 @@ protocolos. As demais ações ficam negadas até que sejam atribuídas a uma rol
 
 O catálogo separa permissões por recurso e ação, por exemplo
 `protocolos.read`, `protocolos.create`, `protocolos.update`,
-`departamentos.update`, `usuarios.create` e `atendentes.delete`. A API valida as
+`departamentos.update`, `usuarios.create` e `usuarios.update`. A API valida as
 permissões em cada endpoint; esconder uma opção no painel não substitui essa
 verificação.
 
@@ -192,14 +192,15 @@ notificações WebSocket aplicam o mesmo escopo. A API
 limita tentativas de login a cinco por combinação de IP e e-mail em uma janela
 de 15 minutos. E-mails são validados e normalizados para minúsculas.
 
-Protocolos podem ser atribuídos a atendentes ativos do setor de destino por
-usuários do destino com `protocolos.update`. O painel oferece o filtro “Meus protocolos”; ele
-identifica o atendente pelo mesmo e-mail da conta autenticada. Sem cadastro de
-atendente com esse e-mail, a lista pessoal fica vazia. O histórico e os
-comentários são internos e seguem o mesmo escopo de setor; comentários exigem
-`protocolos.update`. Exclusão física de protocolos não é oferecida: use o
-status `Cancelado`. Criação, alterações de status, atribuições e comentários
-ficam registrados no histórico.
+Administradores com `usuarios.update` podem editar, desativar/reativar contas
+e redefinir senhas. Desativar, alterar acesso ou redefinir a senha invalida as
+sessões existentes. O responsável de um protocolo é um usuário ativo do setor
+de destino; o filtro “Meus protocolos” usa diretamente a conta autenticada.
+O histórico e os comentários são internos e seguem o mesmo escopo de setor;
+comentários exigem `protocolos.update`. Exclusão física de protocolos não é
+oferecida: use o status `Cancelado`. Criação, alterações de status, atribuições
+e comentários ficam registrados no histórico. Registros antigos de atendentes
+são preservados e as atribuições são migradas para usuários com e-mail igual.
 
 Quem tem `departamentos.update` configura o SLA em horas corridas na tela de
 Departamentos (de 1 a 8760 horas; vazio desativa o prazo). O prazo configurado
@@ -220,7 +221,7 @@ pela migração inicial do Alembic.
 
 Se já houver dados em `lucia.db`, faça a importação **antes da primeira
 inicialização da API**. Inicie o PostgreSQL e configure `DATABASE_URL`; a
-ferramenta exige que as tabelas de destino estejam vazias.
+ferramenta aplica as migrações e exige que as tabelas de destino estejam vazias.
 
 Execute na raiz:
 
@@ -256,9 +257,14 @@ mas não faz parte do fluxo de configuração atual.
 
 ## Interface
 
+Em produção, Docker e Render iniciam o Uvicorn com `--proxy-headers
+--forwarded-allow-ips='*'` para usar o IP encaminhado pelo proxy no limite de
+tentativas de login. Use essa configuração somente atrás de um proxy confiável.
+Falhas e bloqueios de login registram o endereço observado no log como `ip=...`.
+
 O painel usa um tema claro, com tons suaves de verde e azul-petróleo, layout
 responsivo, gráficos de status e atividade recente. As páginas incluem visão
-geral, protocolos, atendentes, departamentos e notificações em tempo real.
+geral, protocolos, usuários, departamentos e notificações em tempo real.
 
 Para detalhes sobre as mudanças de desempenho e decisões da refatoração, veja
 [REFATORACAO.md](./REFATORACAO.md).

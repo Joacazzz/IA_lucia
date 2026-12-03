@@ -40,6 +40,16 @@ def test_login_limita_tentativas_por_ip_e_email(client):
     assert int(bloqueado.headers["Retry-After"]) > 0
 
 
+def test_falha_de_login_registra_ip_observado(client, caplog):
+    response = client.post(
+        "/auth/login",
+        json={"email": "log-ip-test@example.com", "password": "incorreta"},
+    )
+
+    assert response.status_code == 401
+    assert "ip=testclient" in caplog.text
+
+
 def test_login_rejeita_email_invalido(client):
     response = client.post(
         "/auth/login",
@@ -222,14 +232,6 @@ def test_dashboard_mede_atrasos_e_tempo_medio_de_resolucao(client, auth):
     ).status_code == 200
 
 
-def test_atendentes(client, auth):
-    r = client.post("/atendentes", headers=auth, json={"nome": "Maria", "email": "m@x.com", "departamento_chave": "rh"})
-    assert r.status_code == 201
-    assert client.post("/atendentes", headers=auth, json={"nome": "M2", "email": "m@x.com", "departamento_chave": "rh"}).status_code == 400
-    assert client.delete(f"/atendentes/{r.json()['id']}", headers=auth).status_code == 200
-    assert all(a["email"] != "m@x.com" for a in client.get("/atendentes", headers=auth).json())
-
-
 def test_usuarios_so_admin_e_trocar_senha(client, auth):
     r = client.post("/usuarios", headers=auth, json={"nome": "Ate", "email": "ate@x.com", "senha": "12345678", "papel": "atendente"})
     assert r.status_code == 201
@@ -238,7 +240,110 @@ def test_usuarios_so_admin_e_trocar_senha(client, auth):
     assert client.get("/usuarios", headers=h).status_code == 403
     assert client.post("/auth/trocar-senha", headers=h, json={"senha_atual": "errada", "senha_nova": "novasenha1"}).status_code == 400
     assert client.post("/auth/trocar-senha", headers=h, json={"senha_atual": "12345678", "senha_nova": "novasenha1"}).status_code == 200
+    assert client.get("/auth/me", headers=h).status_code == 401
     assert client.post("/auth/login", json={"email": "ate@x.com", "password": "novasenha1"}).status_code == 200
+
+
+def test_admin_edita_desativa_e_redefine_senha_de_usuarios(client, auth):
+    created = client.post(
+        "/usuarios",
+        headers=auth,
+        json={
+            "nome": "Conta de teste",
+            "email": "conta-ciclo@example.com",
+            "senha": "senha-inicial-123",
+            "papel": "atendente",
+            "departamento_chave": "rh",
+        },
+    )
+    assert created.status_code == 201
+    user_id = created.json()["id"]
+    old_token = client.post(
+        "/auth/login",
+        json={"email": "conta-ciclo@example.com", "password": "senha-inicial-123"},
+    ).json()["access_token"]
+    user_headers = {"Authorization": f"Bearer {old_token}"}
+
+    updated = client.patch(
+        f"/usuarios/{user_id}",
+        headers=auth,
+        json={
+            "nome": "Conta atualizada",
+            "email": "CONTA-ATUALIZADA@example.com",
+            "departamento_chave": "ti",
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["nome"] == "Conta atualizada"
+    assert updated.json()["email"] == "conta-atualizada@example.com"
+    assert updated.json()["departamento_chave"] == "ti"
+    assert client.get("/auth/me", headers=user_headers).status_code == 401
+    before_reset = client.post(
+        "/auth/login",
+        json={"email": "conta-atualizada@example.com", "password": "senha-inicial-123"},
+    ).json()["access_token"]
+
+    reset = client.post(
+        f"/usuarios/{user_id}/reset-senha",
+        headers=auth,
+        json={"senha_nova": "senha-administrativa-123"},
+    )
+    assert reset.status_code == 200
+    assert client.get(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {before_reset}"},
+    ).status_code == 401
+    assert client.post(
+        "/auth/login",
+        json={"email": "conta-atualizada@example.com", "password": "senha-inicial-123"},
+    ).status_code == 401
+    login = client.post(
+        "/auth/login",
+        json={"email": "conta-atualizada@example.com", "password": "senha-administrativa-123"},
+    )
+    assert login.status_code == 200
+    new_token = login.json()["access_token"]
+
+    disabled = client.patch(
+        f"/usuarios/{user_id}",
+        headers=auth,
+        json={"ativo": False},
+    )
+    assert disabled.status_code == 200 and disabled.json()["ativo"] is False
+    assert client.get(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {new_token}"},
+    ).status_code == 401
+    assert client.post(
+        "/auth/login",
+        json={"email": "conta-atualizada@example.com", "password": "senha-administrativa-123"},
+    ).status_code == 401
+
+    reactivated = client.patch(
+        f"/usuarios/{user_id}",
+        headers=auth,
+        json={"ativo": True},
+    )
+    assert reactivated.status_code == 200 and reactivated.json()["ativo"] is True
+    assert client.get(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {new_token}"},
+    ).status_code == 401
+    assert client.post(
+        "/auth/login",
+        json={"email": "conta-atualizada@example.com", "password": "senha-administrativa-123"},
+    ).status_code == 200
+    assert any(
+        account["id"] == user_id and account["ativo"] is True
+        for account in client.get("/usuarios", headers=auth).json()
+    )
+    admin_id = client.get("/auth/me", headers=auth).json()["id"]
+    assert client.patch(
+        f"/usuarios/{admin_id}",
+        headers=auth,
+        json={"ativo": False},
+    ).status_code == 400
+    assert client.get("/atendentes", headers=auth).status_code == 404
 
 
 def test_websocket_exige_ticket_de_uso_unico_e_recebe_broadcast(client, auth):
@@ -256,6 +361,38 @@ def test_websocket_exige_ticket_de_uso_unico_e_recebe_broadcast(client, auth):
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(f"/ws?ticket={ticket}"):
             pass
+
+
+def test_reset_admin_fecha_websocket_do_usuario(client, auth):
+    created = client.post(
+        "/usuarios",
+        headers=auth,
+        json={
+            "nome": "Conta websocket",
+            "email": "ws-reset@example.com",
+            "senha": "senha-inicial-123",
+            "papel": "atendente",
+            "departamento_chave": "rh",
+        },
+    )
+    assert created.status_code == 201
+    login = client.post(
+        "/auth/login",
+        json={"email": "ws-reset@example.com", "password": "senha-inicial-123"},
+    ).json()
+    user_headers = {"Authorization": f"Bearer {login['access_token']}"}
+    ticket = client.post("/auth/ws-ticket", headers=user_headers, json={}).json()["ticket"]
+
+    with client.websocket_connect(f"/ws?ticket={ticket}") as websocket:
+        reset = client.post(
+            f"/usuarios/{created.json()['id']}/reset-senha",
+            headers=auth,
+            json={"senha_nova": "senha-redefinida-123"},
+        )
+        assert reset.status_code == 200
+        with pytest.raises(WebSocketDisconnect) as disconnect:
+            websocket.receive_text()
+        assert disconnect.value.code == 4401
 
 
 def test_postgresql_database_url_is_supported():

@@ -312,6 +312,7 @@ def test_atribuicao_de_protocolos_e_filtro_meus_protocolos(client, auth):
         papel="atendente",
         setor="rh",
     )
+    titular_id = client.get("/auth/me", headers=titular).json()["id"]
     outro_usuario = criar_usuario(
         client,
         auth,
@@ -319,36 +320,14 @@ def test_atribuicao_de_protocolos_e_filtro_meus_protocolos(client, auth):
         papel="atendente",
         setor="rh",
     )
-    titular_response = client.post(
-        "/atendentes",
-        headers=auth,
-        json={
-            "nome": "Atendente Titular",
-            "email": "atendente-titular@example.com",
-            "departamento_chave": "rh",
-        },
+    juridico = criar_usuario(
+        client,
+        auth,
+        "atendente-juridico@example.com",
+        papel="atendente",
+        setor="juridico",
     )
-    outro_response = client.post(
-        "/atendentes",
-        headers=auth,
-        json={
-            "nome": "Outro Atendente",
-            "email": "atendente-outro@example.com",
-            "departamento_chave": "rh",
-        },
-    )
-    juridico_response = client.post(
-        "/atendentes",
-        headers=auth,
-        json={
-            "nome": "Atendente Jurídico",
-            "email": "atendente-juridico@example.com",
-            "departamento_chave": "juridico",
-        },
-    )
-    assert titular_response.status_code == outro_response.status_code == 201
-    assert juridico_response.status_code == 201
-    titular_id = titular_response.json()["id"]
+    juridico_id = client.get("/auth/me", headers=juridico).json()["id"]
 
     protocolo = client.post(
         "/protocolos",
@@ -360,46 +339,53 @@ def test_atribuicao_de_protocolos_e_filtro_meus_protocolos(client, auth):
         },
     ).json()
     disponiveis = client.get(
-        "/protocolos/atendentes-disponiveis?departamento=rh",
+        "/protocolos/responsaveis-disponiveis?departamento=rh",
         headers=titular,
     )
     assert disponiveis.status_code == 200
     assert {item["id"] for item in disponiveis.json()} >= {titular_id}
     assert client.get(
-        "/protocolos/atendentes-disponiveis?departamento=juridico",
+        "/protocolos/responsaveis-disponiveis?departamento=juridico",
         headers=titular,
     ).status_code == 403
+    desativado_juridico = client.patch(
+        f"/usuarios/{juridico_id}",
+        headers=auth,
+        json={"ativo": False},
+    )
+    assert desativado_juridico.status_code == 200
 
     atribuicao_invalida = client.patch(
         f"/protocolos/{protocolo['numero']}",
         headers=auth,
-        json={"assigned_atendente_id": juridico_response.json()["id"]},
+        json={"responsavel_user_id": juridico_id},
     )
     assert atribuicao_invalida.status_code == 400
 
     atribuicao = client.patch(
         f"/protocolos/{protocolo['numero']}",
         headers=auth,
-        json={"assigned_atendente_id": titular_id},
+        json={"responsavel_user_id": titular_id},
     )
     assert atribuicao.status_code == 200
-    assert atribuicao.json()["assigned_atendente_id"] == titular_id
-    assert atribuicao.json()["assigned_atendente_nome"] == "Atendente Titular"
+    assert atribuicao.json()["responsavel_user_id"] == titular_id
+    assert atribuicao.json()["responsavel_nome"] == "atendente-titular"
     assert [
         item["numero"]
         for item in client.get("/protocolos?meus=true", headers=titular).json()
     ] == [protocolo["numero"]]
     assert client.get("/protocolos?meus=true", headers=outro_usuario).json() == []
 
-    desatribuicao = client.patch(
-        f"/protocolos/{protocolo['numero']}",
+    desativacao_titular = client.patch(
+        f"/usuarios/{titular_id}",
         headers=auth,
-        json={"assigned_atendente_id": None},
+        json={"ativo": False},
     )
-    assert desatribuicao.status_code == 200
-    assert desatribuicao.json()["assigned_atendente_id"] is None
-    assert desatribuicao.json()["assigned_atendente_nome"] is None
-    assert client.get("/protocolos?meus=true", headers=titular).json() == []
+    assert desativacao_titular.status_code == 200
+    atual = client.get(f"/protocolos/{protocolo['numero']}", headers=auth).json()
+    assert atual["responsavel_user_id"] is None
+    assert atual["responsavel_nome"] is None
+    assert client.get("/protocolos?meus=true", headers=titular).status_code == 401
 
 
 def test_comentarios_internos_e_cancelamento_preservam_historico(client, auth):

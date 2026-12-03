@@ -3,22 +3,22 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
-from sqlalchemy import false, func, or_, select
+from sqlalchemy import func, or_, select
 
 from ...core.access import protocol_filter
 from ...core.config import settings
 from ...core.security import require_permission
 from ...db.database import get_db
 from ...db.documents import utcnow
-from ...db.models import Attendant, Department, Protocol, ProtocolHistory
+from ...db.models import Department, Protocol, ProtocolHistory, User
 from ...schemas import (
-    AtendenteOut,
     ProtoCreate,
     ProtocoloComentarioIn,
     ProtocoloHistoricoOut,
     ProtocoloOut,
     ProtoUpdate,
     Status,
+    UsuarioOut,
 )
 from ...services.realtime import manager
 
@@ -82,15 +82,7 @@ def listar(
         ))
     conditions.extend(protocol_filter(_user))
     if meus:
-        atendente_id = db.scalar(
-            select(Attendant.id).where(
-                func.lower(Attendant.email) == _user["email"].lower(),
-                Attendant.ativo.is_(True),
-            )
-        )
-        conditions.append(
-            Protocol.assigned_atendente_id == atendente_id if atendente_id else false()
-        )
+        conditions.append(Protocol.responsavel_user_id == _user["id"])
     response.headers["X-Total-Count"] = str(
         db.scalar(select(func.count()).select_from(Protocol).where(*conditions))
     )
@@ -104,8 +96,8 @@ def listar(
     return list(db.scalars(statement))
 
 
-@router.get("/atendentes-disponiveis", response_model=list[AtendenteOut])
-def atendentes_disponiveis(
+@router.get("/responsaveis-disponiveis", response_model=list[UsuarioOut])
+def responsaveis_disponiveis(
     departamento: str,
     db=Depends(get_db),
     _user: dict = Depends(require_permission("protocolos.update")),
@@ -114,14 +106,14 @@ def atendentes_disponiveis(
         not _user.get("departamento_chave")
         or departamento != _user["departamento_chave"]
     ):
-        raise HTTPException(403, "Você só pode consultar atendentes do seu setor.")
+        raise HTTPException(403, "Você só pode consultar usuários do seu setor.")
     return list(db.scalars(
-        select(Attendant)
+        select(User)
         .where(
-            Attendant.ativo.is_(True),
-            Attendant.departamento_chave == departamento,
+            User.ativo.is_(True),
+            User.departamento_chave == departamento,
         )
-        .order_by(Attendant.nome)
+        .order_by(User.nome)
     ))
 
 
@@ -258,33 +250,33 @@ def atualizar(
         historicos.append(("description_updated", {}))
 
     desassociar = (
-        "assigned_atendente_id" in campos
-        and campos["assigned_atendente_id"] is None
+        "responsavel_user_id" in campos
+        and campos["responsavel_user_id"] is None
     )
-    if "assigned_atendente_id" in campos and not desassociar:
-        atendente = db.scalar(select(Attendant).where(
-            Attendant.id == campos["assigned_atendente_id"],
-            Attendant.ativo.is_(True),
-            Attendant.departamento_chave == p.departamento_chave,
+    if "responsavel_user_id" in campos and not desassociar:
+        responsavel = db.scalar(select(User).where(
+            User.id == campos["responsavel_user_id"],
+            User.ativo.is_(True),
+            User.departamento_chave == p.departamento_chave,
         ))
-        if not atendente:
-            raise HTTPException(400, "Atendente inválido, inativo ou de outro setor.")
-        if atendente.id != p.assigned_atendente_id:
-            atualizacao["assigned_atendente_id"] = atendente.id
-            atualizacao["assigned_atendente_nome"] = atendente.nome
+        if not responsavel:
+            raise HTTPException(400, "Responsável inválido, inativo ou de outro setor.")
+        if responsavel.id != p.responsavel_user_id:
+            atualizacao["responsavel_user_id"] = responsavel.id
+            atualizacao["responsavel_nome"] = responsavel.nome
             historicos.append((
                 "assigned",
                 {
-                    "de": p.assigned_atendente_nome,
-                    "para": atendente.nome,
+                    "de": p.responsavel_nome,
+                    "para": responsavel.nome,
                 },
             ))
     elif desassociar:
-        if p.assigned_atendente_id is not None:
-            atualizacao["assigned_atendente_id"] = None
+        if p.responsavel_user_id is not None:
+            atualizacao["responsavel_user_id"] = None
             historicos.append((
                 "unassigned",
-                {"de": p.assigned_atendente_nome},
+                {"de": p.responsavel_nome},
             ))
 
     if atualizacao:
@@ -297,8 +289,8 @@ def atualizar(
             atualizacao["cancelado_em"] = (
                 agora if campos["status"] == "Cancelado" else None
             )
-        if desassociar and "assigned_atendente_id" in atualizacao:
-            atualizacao["assigned_atendente_nome"] = None
+        if desassociar and "responsavel_user_id" in atualizacao:
+            atualizacao["responsavel_nome"] = None
         for field, value in atualizacao.items():
             setattr(p, field, value)
         for event, details in historicos:

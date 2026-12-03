@@ -55,6 +55,7 @@ class UsuarioOut(ORM):
     papel: str
     papel_nome: str = ""
     departamento_chave: Optional[str] = None
+    ativo: bool
     permissoes: list[str] = Field(default_factory=list)
 
 
@@ -69,6 +70,23 @@ class UsuarioIn(BaseModel):
     @classmethod
     def normalize_email(cls, value):
         return _normalize_email(value)
+
+
+class UsuarioUpdate(BaseModel):
+    nome: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    email: Optional[EmailStr] = None
+    papel: Optional[str] = Field(default=None, min_length=2, max_length=40)
+    departamento_chave: Optional[str] = None
+    ativo: Optional[bool] = None
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value):
+        return _normalize_email(value)
+
+
+class UsuarioResetSenhaIn(BaseModel):
+    senha_nova: str = Field(min_length=8, max_length=72)
 
 
 class PermissionOut(BaseModel):
@@ -121,7 +139,7 @@ class ProtoCreate(BaseModel):
 class ProtoUpdate(BaseModel):
     status: Optional[Status] = None
     descricao: Optional[str] = Field(default=None, max_length=10_000)
-    assigned_atendente_id: Optional[int] = None
+    responsavel_user_id: Optional[int] = None
 
 
 class ProtocoloOut(ORM):
@@ -132,8 +150,8 @@ class ProtocoloOut(ORM):
     criado_por_user_id: Optional[int] = None
     criado_por_nome: Optional[str] = None
     descricao: Optional[str] = None
-    assigned_atendente_id: Optional[int] = None
-    assigned_atendente_nome: Optional[str] = None
+    responsavel_user_id: Optional[int] = None
+    responsavel_nome: Optional[str] = None
     sla_horas: Optional[int] = None
     sla_due_at: Optional[UtcDateTime] = None
     resolvido_em: Optional[UtcDateTime] = None
@@ -160,26 +178,6 @@ class ProtocoloHistoricoOut(ORM):
     actor_nome: str
     actor_role: str
     created_at: UtcDateTime
-
-
-# ── Atendentes ──
-class AtendenteIn(BaseModel):
-    nome: str = Field(min_length=1, max_length=200)
-    email: EmailStr
-    departamento_chave: str
-
-    @field_validator("email", mode="before")
-    @classmethod
-    def normalize_email(cls, value):
-        return _normalize_email(value)
-
-
-class AtendenteOut(ORM):
-    id: int
-    nome: str
-    email: str
-    departamento_chave: Optional[str] = None
-    ativo: bool
 
 
 # ── Dashboard ──

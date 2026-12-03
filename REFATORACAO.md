@@ -74,8 +74,7 @@ npm install
 npm run dev
 ```
 
-## Ainda recomendo (não mexi para não mudar comportamento)
+## Notas operacionais atuais
 
-- Qualquer usuário logado pode excluir protocolos e atendentes; talvez só admin.
+- O schema é controlado pelo Alembic; Docker e Render aplicam as migrações no startup.
 - Não aumente `--workers`: o WebSocket guarda conexões em memória do processo.
-- Alembic para migrações, em vez de `create_all`.

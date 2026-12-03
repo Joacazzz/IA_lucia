@@ -19,6 +19,9 @@ class User(Base):
     papel: Mapped[str] = mapped_column(String(40), index=True)
     departamento_chave: Mapped[str | None] = mapped_column(String(40), nullable=True)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    auth_version: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
 
 
@@ -91,6 +94,12 @@ class Protocol(Base):
         index=True,
     )
     criado_por_nome: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    responsavel_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    responsavel_nome: Mapped[str | None] = mapped_column(String(200), nullable=True)
     legacy_nome_solicitante: Mapped[str | None] = mapped_column(
         "nome_solicitante", String(200), nullable=True
     )
@@ -101,8 +110,12 @@ class Protocol(Base):
     status: Mapped[str] = mapped_column(String(40), index=True)
     criado_em: Mapped[dt.datetime] = mapped_column(DateTime, index=True)
     atualizado_em: Mapped[dt.datetime] = mapped_column(DateTime)
-    assigned_atendente_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    assigned_atendente_nome: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    legacy_assigned_atendente_id: Mapped[int | None] = mapped_column(
+        "assigned_atendente_id", Integer, nullable=True
+    )
+    legacy_assigned_atendente_nome: Mapped[str | None] = mapped_column(
+        "assigned_atendente_nome", String(200), nullable=True
+    )
     sla_horas: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sla_due_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     resolvido_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)

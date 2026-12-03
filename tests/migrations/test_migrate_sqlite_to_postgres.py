@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.db import database
-from app.db.models import Attendant, Base, Department, Protocol, User
+from app.db.models import Attendant, Department, Protocol, User
 from app.migrations import migrate_sqlite_to_postgres as migrator
 
 
@@ -22,13 +22,26 @@ def test_migrate_importa_ids_datas_e_impede_repeticao(tmp_path, monkeypatch):
             "'admin', 1, '2026-01-02 12:30:00')"
         )
         sqlite_db.execute(
+            "INSERT INTO usuarios VALUES (8, 'Maria', 'm@x.com', 'hash', "
+            "'atendente', 1, '2026-01-02 12:30:00')"
+        )
+        sqlite_db.execute(
+            "CREATE TABLE atendentes (id INTEGER, nome TEXT, email TEXT, "
+            "departamento_chave TEXT, ativo BOOLEAN)"
+        )
+        sqlite_db.execute(
+            "INSERT INTO atendentes VALUES (3, 'Maria', 'm@x.com', 'rh', 1)"
+        )
+        sqlite_db.execute(
             "CREATE TABLE protocolos (id INTEGER, numero TEXT, departamento_chave TEXT, "
             "nome_solicitante TEXT, contato TEXT, descricao TEXT, status TEXT, "
-            "criado_em TEXT, atualizado_em TEXT)"
+            "criado_em TEXT, atualizado_em TEXT, assigned_atendente_id INTEGER, "
+            "assigned_atendente_nome TEXT)"
         )
         sqlite_db.execute(
             "INSERT INTO protocolos VALUES (42, '20260102-0042', 'rh', 'Ana', '', "
-            "'Teste', 'Aberto', '2026-01-02 12:30:00', '2026-01-02 12:30:00')"
+            "'Teste', 'Aberto', '2026-01-02 12:30:00', '2026-01-02 12:30:00', "
+            "3, 'Maria')"
         )
 
     engine = create_engine("sqlite://")
@@ -48,8 +61,11 @@ def test_migrate_importa_ids_datas_e_impede_repeticao(tmp_path, monkeypatch):
         assert protocolo.departamento_origem_chave == "rh"
         assert protocolo.legacy_nome_solicitante == "Ana"
         assert protocolo.legacy_contato == ""
+        assert protocolo.responsavel_user_id == 8
+        assert protocolo.responsavel_nome == "Maria"
+        assert protocolo.legacy_assigned_atendente_id == 3
         assert db.scalar(select(Department.id).limit(1)) is None
-        assert db.scalar(select(Attendant.id).limit(1)) is None
+        assert db.scalar(select(Attendant.id).limit(1)) == 3
     with pytest.raises(RuntimeError, match="não está vazio"):
         migrator.migrate(source)
 
@@ -100,11 +116,26 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
         connection.exec_driver_sql("""
             INSERT INTO protocolos (
                 id, numero, departamento_chave, nome_solicitante, contato,
-                descricao, status, criado_em, atualizado_em
+                descricao, status, criado_em, atualizado_em, assigned_atendente_id,
+                assigned_atendente_nome
             ) VALUES (
                 42, '20260102-0042', 'rh', 'Ana', 'ana@example.com',
                 'Solicitação antiga', 'Aberto', '2026-01-02 12:00:00',
-                '2026-01-02 12:00:00'
+                '2026-01-02 12:00:00', 3, 'Ana'
+            )
+        """)
+        connection.exec_driver_sql("""
+            CREATE TABLE atendentes (
+                id INTEGER PRIMARY KEY,
+                nome VARCHAR(200) NOT NULL,
+                email VARCHAR(320) NOT NULL,
+                departamento_chave VARCHAR(40) NOT NULL,
+                ativo BOOLEAN NOT NULL
+            )
+        """)
+        connection.exec_driver_sql("""
+            INSERT INTO atendentes VALUES (
+                3, 'Ana', 'ana@example.com', 'rh', 1
             )
         """)
         connection.exec_driver_sql("""
@@ -131,10 +162,14 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
     with engine.connect() as connection:
         protocolo = connection.exec_driver_sql(
             "SELECT departamento_origem_chave, criado_por_user_id, "
-            "criado_por_nome, nome_solicitante, contato "
+            "criado_por_nome, nome_solicitante, contato, responsavel_user_id, "
+            "responsavel_nome "
             "FROM protocolos WHERE id = 42"
         ).one()
-        assert protocolo == ("rh", 7, "Ana", "Ana", "ana@example.com")
+        assert protocolo == ("rh", 7, "Ana", "Ana", "ana@example.com", 7, "Ana")
+        assert connection.exec_driver_sql(
+            "SELECT auth_version FROM usuarios WHERE id = 7"
+        ).scalar_one() == 0
         assert connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalar_one() == "0002_cross_department"
+        ).scalar_one() == "0003_user_accounts"

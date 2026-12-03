@@ -1,8 +1,9 @@
 import datetime as dt
 import hashlib
+import logging
 import math
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -20,8 +21,10 @@ from ...core.security import (
 from ...db.database import get_db
 from ...db.models import LoginAttempt, User
 from ...schemas import LoginIn, TrocarSenhaIn, UsuarioOut, WSTicketOut
+from ...services.realtime import manager
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
+log = logging.getLogger("lucia.auth")
 LOGIN_WINDOW_SECONDS = 15 * 60
 LOGIN_MAX_ATTEMPTS = 5
 
@@ -65,6 +68,7 @@ def login(body: LoginIn, request: Request, db=Depends(get_db)):
     client_ip = request.client.host if request.client else "unknown"
     attempts = _record_login_attempt(body.email, client_ip, db)
     if attempts > LOGIN_MAX_ATTEMPTS:
+        log.warning("Login bloqueado: ip=%s tentativas=%s", client_ip, attempts)
         now = dt.datetime.now(dt.timezone.utc)
         _, window_end = _login_bucket(body.email, client_ip, now)
         retry_after = max(1, math.ceil((window_end - now.replace(tzinfo=None)).total_seconds()))
@@ -76,11 +80,14 @@ def login(body: LoginIn, request: Request, db=Depends(get_db)):
 
     user = db.scalar(select(User).where(User.email == body.email, User.ativo.is_(True)))
     if not user or not verify_password(body.password, user.senha_hash):
+        log.warning("Falha de login: ip=%s tentativa=%s", client_ip, attempts)
         raise HTTPException(401, "E-mail ou senha incorretos.")
     _clear_login_attempts(body.email, client_ip, db)
     user = resolve_user(user, db)
     return {
-        "access_token": create_token(user["email"], user["papel"]),
+        "access_token": create_token(
+            user["email"], user["papel"], user["auth_version"]
+        ),
         "token_type": "bearer",
         "user": UsuarioOut.model_validate(user),
     }
@@ -103,10 +110,17 @@ def me(user: dict = Depends(get_current_user)):
 
 
 @router.post("/trocar-senha")
-def trocar_senha(body: TrocarSenhaIn, user: dict = Depends(get_current_user), db=Depends(get_db)):
+def trocar_senha(
+    body: TrocarSenhaIn,
+    background: BackgroundTasks,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+):
     if not verify_password(body.senha_atual, user["senha_hash"]):
         raise HTTPException(400, "Senha atual incorreta.")
     account = db.get(User, user["id"])
     account.senha_hash = hash_password(body.senha_nova)
+    account.auth_version += 1
     db.commit()
+    background.add_task(manager.disconnect_user, account.id)
     return {"mensagem": "Senha alterada."}

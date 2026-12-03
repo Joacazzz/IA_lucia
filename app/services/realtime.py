@@ -21,6 +21,20 @@ class WSManager:
     def disconnect(self, ws: WebSocket) -> None:
         self._conns.pop(ws, None)
 
+    async def disconnect_user(self, user_id: int) -> None:
+        connections = [
+            ws for ws, (_, _, connected_user_id) in self._conns.items()
+            if connected_user_id == user_id
+        ]
+        if not connections:
+            return
+        await asyncio.gather(
+            *(ws.close(code=4401, reason="Sessão invalidada") for ws in connections),
+            return_exceptions=True,
+        )
+        for ws in connections:
+            self.disconnect(ws)
+
     async def broadcast(self, msg: dict) -> None:
         if not self._conns:
             return

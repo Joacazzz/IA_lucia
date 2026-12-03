@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy import select
 
-from .api.routers import atendentes, auth, dashboard, departamentos, protocolos, roles, usuarios
+from .api.routers import auth, dashboard, departamentos, protocolos, roles, usuarios
 from .core.config import settings
 from .core.security import consume_ws_ticket, resolve_user
 from .db.database import get_db
@@ -34,7 +34,7 @@ app.add_middleware(
     expose_headers=["X-Total-Count"],
 )
 
-for r in (auth, departamentos, protocolos, atendentes, usuarios, dashboard, roles):
+for r in (auth, departamentos, protocolos, usuarios, dashboard, roles):
     app.include_router(r.router)
 
 

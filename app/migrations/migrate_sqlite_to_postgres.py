@@ -110,6 +110,28 @@ def migrate(source: Path) -> None:
                             "nome_solicitante", None
                         )
                         values["legacy_contato"] = values.pop("contato", None)
+                        values["legacy_assigned_atendente_id"] = values.pop(
+                            "assigned_atendente_id", None
+                        )
+                        values["legacy_assigned_atendente_nome"] = values.pop(
+                            "assigned_atendente_nome", None
+                        )
+                        legacy_attendant_id = values["legacy_assigned_atendente_id"]
+                        if legacy_attendant_id is not None and "atendentes" in tables:
+                            attendant = sqlite_db.execute(
+                                "SELECT email FROM atendentes WHERE id = ?",
+                                (legacy_attendant_id,),
+                            ).fetchone()
+                            if attendant and attendant["email"]:
+                                responsible = db.scalar(
+                                    select(User).where(
+                                        func.lower(User.email)
+                                        == attendant["email"].strip().lower()
+                                    )
+                                )
+                                if responsible:
+                                    values["responsavel_user_id"] = responsible.id
+                                    values["responsavel_nome"] = responsible.nome
                     records.append(model(**values))
                 db.add_all(records)
                 db.flush()
