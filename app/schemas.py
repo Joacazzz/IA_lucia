@@ -133,6 +133,7 @@ class DepartamentoUpdate(BaseModel):
 class ProtoCreate(BaseModel):
     departamento_origem_chave: Optional[str] = None
     departamento_chave: str
+    departamento_proximo_chave: Optional[str] = None
     descricao: str = Field(min_length=1, max_length=10_000)
 
 
@@ -147,6 +148,8 @@ class ProtocoloOut(ORM):
     numero: str
     departamento_origem_chave: str
     departamento_chave: str
+    departamento_proximo_chave: Optional[str] = None
+    departamento_anterior_chave: Optional[str] = None
     criado_por_user_id: Optional[int] = None
     criado_por_nome: Optional[str] = None
     descricao: Optional[str] = None
@@ -162,11 +165,31 @@ class ProtocoloOut(ORM):
 
 class ProtocoloComentarioIn(BaseModel):
     comentario: str = Field(min_length=1, max_length=5000)
+    mencoes_user_ids: list[int] = Field(default_factory=list, max_length=50)
 
     @field_validator("comentario")
     @classmethod
     def strip_comentario(cls, value):
         return value.strip()
+
+    @field_validator("mencoes_user_ids")
+    @classmethod
+    def unique_mentions(cls, value):
+        return list(dict.fromkeys(value))
+
+
+class MencaoOut(BaseModel):
+    id: int
+    protocolo_numero: str
+    comentario: str
+    autor_nome: str
+    created_at: UtcDateTime
+    read_at: Optional[UtcDateTime] = None
+
+
+class MencaoListaOut(BaseModel):
+    items: list[MencaoOut]
+    unread_count: int
 
 
 class ProtocoloHistoricoOut(ORM):

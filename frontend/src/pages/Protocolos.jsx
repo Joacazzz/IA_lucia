@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import Modal from "../components/Modal";
 import { useToast } from "../components/Toasts";
@@ -6,7 +6,16 @@ import { StatusBadge, STATUSES, deptoLabel, fmtDate, useDebounced } from "../uti
 
 const PAGE_SIZE = 25;
 
-export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged, permissions, user }) {
+export default function Protocolos({
+  deptos,
+  deptosByKey,
+  refreshKey,
+  onChanged,
+  permissions,
+  user,
+  focusProtocolNumber,
+  onProtocolFocused,
+}) {
   const toast = useToast();
   const [fDepto, setFDepto] = useState("");
   const [fStatus, setFStatus] = useState("");
@@ -42,6 +51,22 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
       });
     return () => ctrl.abort();
   }, [fDepto, fStatus, meus, q, page, refreshKey, toast]);
+
+  useEffect(() => {
+    if (!focusProtocolNumber) return undefined;
+    let active = true;
+    api.get(`/protocolos/${encodeURIComponent(focusProtocolNumber)}`)
+      .then((protocol) => {
+        if (active) setSel(protocol);
+      })
+      .catch((error) => {
+        if (active) toast(error.message, "error");
+      })
+      .finally(() => {
+        if (active) onProtocolFocused();
+      });
+    return () => { active = false; };
+  }, [focusProtocolNumber, onProtocolFocused, toast]);
 
   const pages = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
 
@@ -131,10 +156,14 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
   const [status, setStatus] = useState(proto.status);
   const [responsavelId, setResponsavelId] = useState(String(proto.responsavel_user_id ?? ""));
   const [responsaveis, setResponsaveis] = useState([]);
+  const [mentionUsers, setMentionUsers] = useState([]);
+  const [selectedMentions, setSelectedMentions] = useState([]);
+  const [mentionQuery, setMentionQuery] = useState(null);
   const [historico, setHistorico] = useState([]);
   const [comentario, setComentario] = useState("");
   const [historyKey, setHistoryKey] = useState(0);
   const [saving, setSaving] = useState(false);
+  const commentRef = useRef(null);
 
   useEffect(() => {
     if (!canUpdate) return;
@@ -149,12 +178,78 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
       .catch((e) => toast(e.message, "error"));
   }, [proto.numero, historyKey, toast]);
 
+  useEffect(() => {
+    if (!canComment) return;
+    api.get(`/protocolos/${proto.numero}/mencionaveis`)
+      .then(setMentionUsers)
+      .catch((e) => toast(e.message, "error"));
+  }, [canComment, proto.numero, toast]);
+
+  function atualizarComentario(event) {
+    const value = event.target.value;
+    const cursor = event.target.selectionStart;
+    const prefix = value.slice(0, cursor);
+    const atIndex = prefix.lastIndexOf("@");
+    const charBefore = atIndex > 0 ? prefix[atIndex - 1] : "";
+    const query = atIndex >= 0 && (!charBefore || /\s/.test(charBefore))
+      ? prefix.slice(atIndex + 1)
+      : null;
+    setComentario(value);
+    setSelectedMentions((current) => current.filter(
+      (mentioned) => value.toLocaleLowerCase().includes(`@${mentioned.nome}`.toLocaleLowerCase()),
+    ));
+    setMentionQuery(query !== null && !/\s/.test(query) ? query.toLocaleLowerCase() : null);
+  }
+
+  function inserirMencao(user) {
+    const input = commentRef.current;
+    const cursor = input?.selectionStart ?? comentario.length;
+    const prefix = comentario.slice(0, cursor);
+    const atIndex = prefix.lastIndexOf("@");
+    const charBefore = atIndex > 0 ? prefix[atIndex - 1] : "";
+    const start = atIndex >= 0 && (!charBefore || /\s/.test(charBefore))
+      ? atIndex
+      : cursor;
+    const insertion = `@${user.nome} `;
+    const updated = `${comentario.slice(0, start)}${insertion}${comentario.slice(cursor)}`;
+    setComentario(updated);
+    setSelectedMentions((current) => (
+      current.some((mentioned) => mentioned.id === user.id)
+        ? current
+        : [...current, user]
+    ));
+    setMentionQuery(null);
+    requestAnimationFrame(() => {
+      input?.focus();
+      const position = start + insertion.length;
+      input?.setSelectionRange(position, position);
+    });
+  }
+
+  const mentionSuggestions = mentionQuery === null
+    ? []
+    : mentionUsers
+      .filter((user) => (
+        user.nome.toLocaleLowerCase().includes(mentionQuery)
+        || user.email.toLocaleLowerCase().includes(mentionQuery)
+      ))
+      .slice(0, 6);
+
   async function adicionarComentario() {
     if (!comentario.trim()) return;
     setSaving(true);
     try {
-      await api.post(`/protocolos/${proto.numero}/comentarios`, { comentario });
+      const mencoesUserIds = selectedMentions
+        .filter((mentioned) => comentario.toLocaleLowerCase().includes(
+          `@${mentioned.nome}`.toLocaleLowerCase(),
+        ))
+        .map((mentioned) => mentioned.id);
+      await api.post(`/protocolos/${proto.numero}/comentarios`, {
+        comentario,
+        mencoes_user_ids: mencoesUserIds,
+      });
       setComentario("");
+      setSelectedMentions([]);
       setHistoryKey((key) => key + 1);
       toast("Comentário interno adicionado");
     } catch (e) {
@@ -190,21 +285,33 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
     description_updated: "Descrição atualizada",
     assigned: "Responsável atribuído",
     unassigned: "Responsável removido",
+    department_handoff: "Encaminhado para o próximo setor",
     comment: "Comentário interno",
   };
 
   return (
     <Modal
+      size="wide"
       title={<>Protocolo <span className="mono">{proto.numero}</span></>}
       onClose={onClose}
       footer={<>
         <button className="btn btn-ghost btn-sm" onClick={onClose}>Fechar</button>
-        {canUpdate && <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>{saving ? "Salvando…" : "Salvar alterações"}</button>}
+        {canUpdate && <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>
+          {saving
+            ? "Salvando…"
+            : status === "Resolvido" && proto.departamento_proximo_chave
+              ? "Resolver etapa e encaminhar"
+              : "Salvar alterações"}
+        </button>}
       </>}
     >
       {row("Aberto por", proto.criado_por_nome || "—")}
       {row("Origem", deptoLabel(deptosByKey, proto.departamento_origem_chave))}
-      {row("Destino", deptoLabel(deptosByKey, proto.departamento_chave))}
+      {row("Setor atual", deptoLabel(deptosByKey, proto.departamento_chave))}
+      {proto.departamento_anterior_chave
+        && row("Etapa anterior", deptoLabel(deptosByKey, proto.departamento_anterior_chave))}
+      {proto.departamento_proximo_chave
+        && row("Próximo setor", deptoLabel(deptosByKey, proto.departamento_proximo_chave))}
       {row("Abertura", fmtDate(proto.criado_em))}
       {row("Atualização", fmtDate(proto.atualizado_em))}
       {row("Descrição", <span style={{ whiteSpace: "pre-wrap" }}>{proto.descricao}</span>)}
@@ -217,22 +324,46 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
           {responsaveis.map((responsavel) => <option key={responsavel.id} value={responsavel.id}>{responsavel.nome}</option>)}
         </select>
       ) : proto.responsavel_nome || "—")}
-      {row("Status", canUpdate ? (
+      {row("Status", canUpdate && !["Resolvido", "Cancelado"].includes(proto.status) ? (
         <select className="fs" value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: "auto" }}>
           {STATUSES.map((s) => <option key={s}>{s}</option>)}
         </select>
       ) : proto.status)}
+      {proto.departamento_proximo_chave && canUpdate && (
+        <div className="queue-handoff-hint">
+          Ao resolver esta etapa, o protocolo será encaminhado automaticamente para{" "}
+          <strong>{deptoLabel(deptosByKey, proto.departamento_proximo_chave)}</strong>.
+        </div>
+      )}
       <section className="protocol-history">
         <div className="card-title">Histórico e comentários internos</div>
         {canComment && (
           <div className="protocol-comment-form">
-            <textarea
-              className="ft"
-              maxLength={5000}
-              placeholder="Adicionar comentário interno…"
-              value={comentario}
-              onChange={(event) => setComentario(event.target.value)}
-            />
+            <div className="mention-input-wrap">
+              <textarea
+                ref={commentRef}
+                className="ft"
+                maxLength={5000}
+                placeholder="Escreva um comentário interno… Digite @ para mencionar alguém."
+                value={comentario}
+                onChange={atualizarComentario}
+              />
+              {mentionSuggestions.length > 0 && (
+                <div className="mention-suggestions">
+                  {mentionSuggestions.map((mentioned) => (
+                    <button
+                      type="button"
+                      key={mentioned.id}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => inserirMencao(mentioned)}
+                    >
+                      <strong>{mentioned.nome}</strong>
+                      <span>{mentioned.departamento_chave || mentioned.email}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <button className="btn btn-primary btn-sm" onClick={adicionarComentario} disabled={saving || !comentario.trim()}>
               Adicionar comentário
             </button>
@@ -269,6 +400,7 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
   const [f, setF] = useState({
     departamento_origem_chave: user?.departamento_chave || "",
     departamento_chave: "",
+    departamento_proximo_chave: "",
     descricao: "",
   });
   const [saving, setSaving] = useState(false);
@@ -279,8 +411,12 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
     if (!f.departamento_origem_chave || !f.departamento_chave || !f.descricao.trim()) {
       return setErr("Selecione os departamentos de origem e destino e informe a descrição.");
     }
-    if (f.departamento_origem_chave === f.departamento_chave) {
-      return setErr("A origem e o destino devem ser departamentos diferentes.");
+    if (
+      f.departamento_origem_chave === f.departamento_chave
+      || f.departamento_proximo_chave === f.departamento_origem_chave
+      || f.departamento_proximo_chave === f.departamento_chave
+    ) {
+      return setErr("Origem, destino e próximo setor devem ser diferentes.");
     }
     setSaving(true);
     setErr("");
@@ -314,6 +450,9 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
               ...previous,
               departamento_origem_chave,
               departamento_chave: previous.departamento_chave === departamento_origem_chave ? "" : previous.departamento_chave,
+              departamento_proximo_chave: previous.departamento_proximo_chave === departamento_origem_chave
+                ? ""
+                : previous.departamento_proximo_chave,
             }));
           }}>
             <option value="">Selecione…</option>
@@ -326,10 +465,31 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
         </div>
       )}
       <div className="fg"><label className="fl">Departamento de destino *</label>
-        <select className="fs" value={f.departamento_chave} onChange={set("departamento_chave")}>
+        <select className="fs" value={f.departamento_chave} onChange={(event) => {
+          const departamento_chave = event.target.value;
+          setF((previous) => ({
+            ...previous,
+            departamento_chave,
+            departamento_proximo_chave: previous.departamento_proximo_chave === departamento_chave
+              ? ""
+              : previous.departamento_proximo_chave,
+          }));
+        }}>
           <option value="">Selecione…</option>
           {deptos.filter((d) => d.chave !== f.departamento_origem_chave).map((d) => <option key={d.chave} value={d.chave}>{d.icone} {d.nome}</option>)}
         </select>
+      </div>
+      <div className="fg"><label className="fl">Próximo setor (opcional)</label>
+        <select className="fs" value={f.departamento_proximo_chave} onChange={set("departamento_proximo_chave")}>
+          <option value="">Sem segunda etapa</option>
+          {deptos.filter((d) => (
+            d.chave !== f.departamento_origem_chave
+            && d.chave !== f.departamento_chave
+          )).map((d) => <option key={d.chave} value={d.chave}>{d.icone} {d.nome}</option>)}
+        </select>
+        <div className="form-hint">
+          Se informado, este setor receberá o protocolo quando o destino concluir sua etapa.
+        </div>
       </div>
       <div className="fg"><label className="fl">Descrição *</label>
         <textarea className="ft" placeholder="Descreva detalhadamente…" value={f.descricao} onChange={set("descricao")} /></div>

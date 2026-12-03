@@ -13,6 +13,28 @@ def novo(client, auth, nome="Ana", depto="rh", desc="Teste"):
     })
 
 
+def criar_usuario_teste(client, auth, email, departamento):
+    response = client.post(
+        "/usuarios",
+        headers=auth,
+        json={
+            "nome": email.split("@")[0],
+            "email": email,
+            "senha": "senha-segura-123",
+            "papel": "atendente",
+            "departamento_chave": departamento,
+        },
+    )
+    assert response.status_code == 201, response.text
+    user = response.json()
+    login = client.post(
+        "/auth/login",
+        json={"email": email, "password": "senha-segura-123"},
+    )
+    assert login.status_code == 200, login.text
+    return user["id"], {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
 def test_login_e_rotas_protegidas(client, auth):
     assert client.get("/protocolos").status_code == 401
     assert client.get("/protocolos", headers={"Authorization": "Bearer lixo"}).status_code == 401
@@ -222,6 +244,157 @@ def test_status_final_nao_pode_ser_reaberto(
     assert [item["event"] for item in historico].count("status_changed") == 1
 
 
+def test_fila_encaminha_automaticamente_para_o_segundo_setor(client, auth):
+    _, rh = criar_usuario_teste(
+        client,
+        auth,
+        "fila-rh@example.com",
+        "rh",
+    )
+    _, financeiro = criar_usuario_teste(
+        client,
+        auth,
+        "fila-financeiro@example.com",
+        "financeiro",
+    )
+    protocolo = client.post(
+        "/protocolos",
+        headers=auth,
+        json={
+            "departamento_origem_chave": "suporte",
+            "departamento_chave": "rh",
+            "departamento_proximo_chave": "financeiro",
+            "descricao": "Solicitação que passa por dois setores",
+        },
+    )
+    assert protocolo.status_code == 201, protocolo.text
+    numero = protocolo.json()["numero"]
+    assert protocolo.json()["departamento_proximo_chave"] == "financeiro"
+    assert client.get(f"/protocolos/{numero}", headers=rh).status_code == 200
+    assert client.get(f"/protocolos/{numero}", headers=financeiro).status_code == 200
+
+    etapa_rh = client.patch(
+        f"/protocolos/{numero}",
+        headers=rh,
+        json={"status": "Resolvido"},
+    )
+    assert etapa_rh.status_code == 200, etapa_rh.text
+    assert etapa_rh.json()["status"] == "Aberto"
+    assert etapa_rh.json()["departamento_chave"] == "financeiro"
+    assert etapa_rh.json()["departamento_anterior_chave"] == "rh"
+    assert etapa_rh.json()["departamento_proximo_chave"] is None
+    assert etapa_rh.json()["resolvido_em"] is None
+    assert client.patch(
+        f"/protocolos/{numero}",
+        headers=rh,
+        json={"status": "Em andamento"},
+    ).status_code == 403
+
+    etapa_financeiro = client.patch(
+        f"/protocolos/{numero}",
+        headers=financeiro,
+        json={"status": "Resolvido"},
+    )
+    assert etapa_financeiro.status_code == 200
+    assert etapa_financeiro.json()["status"] == "Resolvido"
+    assert etapa_financeiro.json()["resolvido_em"] is not None
+    historico = client.get(
+        f"/protocolos/{numero}/historico",
+        headers=auth,
+    ).json()
+    encaminhamento = next(
+        item for item in historico if item["event"] == "department_handoff"
+    )
+    assert encaminhamento["details"]["de"] == "rh"
+    assert encaminhamento["details"]["para"] == "financeiro"
+
+
+def test_fila_rejeita_setores_repetidos(client, auth):
+    response = client.post(
+        "/protocolos",
+        headers=auth,
+        json={
+            "departamento_origem_chave": "suporte",
+            "departamento_chave": "rh",
+            "departamento_proximo_chave": "suporte",
+            "descricao": "Origem repetida como próximo setor",
+        },
+    )
+    assert response.status_code == 400
+
+
+def test_mencoes_sao_individuais_persistentes_e_limitadas_aos_setores(client, auth):
+    mention_id, financeiro = criar_usuario_teste(
+        client,
+        auth,
+        "mencao-financeiro@example.com",
+        "financeiro",
+    )
+    fora_do_fluxo_id, fora_do_fluxo = criar_usuario_teste(
+        client,
+        auth,
+        "mencao-dev@example.com",
+        "dev",
+    )
+    protocolo = client.post(
+        "/protocolos",
+        headers=auth,
+        json={
+            "departamento_origem_chave": "suporte",
+            "departamento_chave": "rh",
+            "departamento_proximo_chave": "financeiro",
+            "descricao": "Solicitação para testar menções",
+        },
+    ).json()
+    numero = protocolo["numero"]
+    mencionaveis = client.get(
+        f"/protocolos/{numero}/mencionaveis",
+        headers=auth,
+    )
+    assert mencionaveis.status_code == 200
+    assert mention_id in {user["id"] for user in mencionaveis.json()}
+    assert fora_do_fluxo_id not in {user["id"] for user in mencionaveis.json()}
+
+    comentario = client.post(
+        f"/protocolos/{numero}/comentarios",
+        headers=auth,
+        json={
+            "comentario": "@mencao-financeiro confira o cálculo.",
+            "mencoes_user_ids": [mention_id],
+        },
+    )
+    assert comentario.status_code == 201, comentario.text
+    mencoes = client.get("/notificacoes/mencoes", headers=financeiro).json()
+    assert mencoes["unread_count"] == 1
+    assert mencoes["items"][0]["protocolo_numero"] == numero
+    assert mencoes["items"][0]["comentario"] == "@mencao-financeiro confira o cálculo."
+
+    sem_mencao = client.get("/notificacoes/mencoes", headers=fora_do_fluxo).json()
+    assert sem_mencao["items"] == []
+    assert sem_mencao["unread_count"] == 0
+    assert client.patch(
+        f"/notificacoes/mencoes/{mencoes['items'][0]['id']}/lida",
+        headers=fora_do_fluxo,
+    ).status_code == 404
+    assert client.post(
+        f"/protocolos/{numero}/comentarios",
+        headers=auth,
+        json={
+            "comentario": "@mencao-dev esta pessoa não participa do protocolo.",
+            "mencoes_user_ids": [fora_do_fluxo_id],
+        },
+    ).status_code == 400
+
+    notification_id = mencoes["items"][0]["id"]
+    assert client.patch(
+        f"/notificacoes/mencoes/{notification_id}/lida",
+        headers=financeiro,
+    ).status_code == 200
+    assert client.get("/notificacoes/mencoes", headers=financeiro).json()[
+        "unread_count"
+    ] == 0
+
+
 def test_dashboard_resumo(client, auth):
     r = client.get("/dashboard/resumo", headers=auth)
     assert r.status_code == 200
@@ -417,6 +590,61 @@ def test_websocket_exige_ticket_de_uso_unico_e_recebe_broadcast(client, auth):
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(f"/ws?ticket={ticket}"):
             pass
+
+
+def test_websocket_envia_alerta_personalizado_de_mencao(client, auth):
+    mention_id, user_headers = criar_usuario_teste(
+        client,
+        auth,
+        "websocket-mencao@example.com",
+        "rh",
+    )
+    protocolo = novo(client, auth, nome="Menção em tempo real").json()
+    ticket = client.post(
+        "/auth/ws-ticket",
+        headers=user_headers,
+        json={},
+    ).json()["ticket"]
+
+    with client.websocket_connect(f"/ws?ticket={ticket}") as websocket:
+        comentario = client.post(
+            f"/protocolos/{protocolo['numero']}/comentarios",
+            headers=auth,
+            json={
+                "comentario": "@websocket-mencao veja a atualização.",
+                "mencoes_user_ids": [mention_id],
+            },
+        )
+        assert comentario.status_code == 201
+        evento = websocket.receive_json()
+
+    assert evento["tipo"] == "nova_mencao"
+    assert "mencionou você" in evento["mensagem"]
+    assert "mencionados_user_ids" not in evento
+
+
+def test_websocket_descreve_a_atualizacao_do_protocolo(client, auth):
+    _, rh = criar_usuario_teste(
+        client,
+        auth,
+        "websocket-status@example.com",
+        "rh",
+    )
+    protocolo = novo(client, auth, nome="Alerta de status").json()
+    ticket = client.post("/auth/ws-ticket", headers=rh, json={}).json()["ticket"]
+
+    with client.websocket_connect(f"/ws?ticket={ticket}") as websocket:
+        atualizado = client.patch(
+            f"/protocolos/{protocolo['numero']}",
+            headers=rh,
+            json={"status": "Em andamento"},
+        )
+        assert atualizado.status_code == 200
+        evento = websocket.receive_json()
+
+    assert evento["tipo"] == "protocolo_atualizado"
+    assert evento["protocolo"] == protocolo["numero"]
+    assert "status Aberto → Em andamento" in evento["mensagem"]
 
 
 def test_reset_admin_fecha_websocket_do_usuario(client, auth):

@@ -185,8 +185,11 @@ Usuários e roles podem ser cadastrados também nas respectivas telas do painel.
 
 As solicitações são exclusivamente entre departamentos diferentes. Usuários
 abrem solicitações a partir do próprio setor; o admin escolhe origem e destino.
-Quem abriu e os dois setores participantes podem consultar e comentar; somente
-o destino ou o admin pode alterar status e atribuição. Usuários sem setor só
+Também é possível indicar um segundo destino opcional. O primeiro destino
+trabalha a etapa atual e, ao resolvê-la, a solicitação reabre automaticamente
+para o próximo setor; só a resolução da última etapa encerra o protocolo. Quem
+abriu e os setores envolvidos podem consultar e comentar; somente o setor da
+etapa atual ou o admin pode alterar status e atribuição. Usuários sem setor só
 veem solicitações que abriram. O dashboard, as rotas de detalhe e as
 notificações WebSocket aplicam o mesmo escopo. A API
 limita tentativas de login a cinco por combinação de IP e e-mail em uma janela
@@ -197,10 +200,14 @@ e redefinir senhas. Desativar, alterar acesso ou redefinir a senha invalida as
 sessões existentes. O responsável de um protocolo é um usuário ativo do setor
 de destino; o filtro “Meus protocolos” usa diretamente a conta autenticada.
 O histórico e os comentários são internos e seguem o mesmo escopo de setor;
-comentários exigem `protocolos.update`. Exclusão física de protocolos não é
-oferecida: use o status `Cancelado`. Criação, alterações de status, atribuições
-e comentários ficam registrados no histórico. Registros antigos de atendentes
-são preservados e as atribuições são migradas para usuários com e-mail igual.
+comentários exigem `protocolos.update` e podem mencionar usuários ativos dos
+setores envolvidos com `@`. Menções geram notificações individuais persistidas
+no servidor e aparecem na aba **Menções**. Alterações de status, atribuições,
+comentários e encaminhamentos geram alertas em tempo real com o detalhe da ação.
+Exclusão física de protocolos não é oferecida: use o status `Cancelado`.
+Criação, alterações de status, atribuições e comentários ficam registrados no
+histórico. Registros antigos de atendentes são preservados e as atribuições
+são migradas para usuários com e-mail igual.
 
 Quem tem `departamentos.update` configura o SLA em horas corridas na tela de
 Departamentos (de 1 a 8760 horas; vazio desativa o prazo). O prazo configurado
@@ -212,10 +219,10 @@ departamento e no total. Cancelados não entram na média de resolução.
 
 O WebSocket é autenticado por tickets de uso único, válidos por 60 segundos:
 o painel os solicita em `POST /auth/ws-ticket` e os utiliza ao abrir `/ws`.
-As notificações recebidas ficam salvas no navegador por usuário (até 100
-eventos), mas não são sincronizadas entre dispositivos. A busca parcial de
-protocolos usa índices trigram do PostgreSQL; a extensão `pg_trgm` é habilitada
-pela migração inicial do Alembic.
+Alertas gerais em tempo real ficam salvos no navegador por usuário (até 100
+eventos); menções ficam persistidas no servidor e sincronizam entre dispositivos.
+A busca parcial de protocolos usa índices trigram do PostgreSQL; a extensão
+`pg_trgm` é habilitada pela migração inicial do Alembic.
 
 ### Importar dados do antigo SQLite
 

@@ -172,4 +172,4 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
         ).scalar_one() == 0
         assert connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalar_one() == "0003_user_accounts"
+        ).scalar_one() == "0004_queue_mentions"

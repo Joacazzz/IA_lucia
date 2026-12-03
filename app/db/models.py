@@ -1,6 +1,15 @@
 import datetime as dt
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import JSON
 
@@ -72,6 +81,8 @@ class Protocol(Base):
         Index("ix_protocolos_status_criado", "status", "criado_em"),
         Index("ix_protocolos_status_sla", "status", "sla_due_at"),
         Index("ix_protocolos_departamento_origem", "departamento_origem_chave"),
+        Index("ix_protocolos_departamento_proximo", "departamento_proximo_chave"),
+        Index("ix_protocolos_departamento_anterior", "departamento_anterior_chave"),
         Index(
             "ix_protocolos_descricao_trgm",
             "descricao",
@@ -90,6 +101,12 @@ class Protocol(Base):
     numero: Mapped[str | None] = mapped_column(String(40), unique=True, index=True, nullable=True)
     departamento_origem_chave: Mapped[str] = mapped_column(String(40), nullable=False)
     departamento_chave: Mapped[str] = mapped_column(String(40), index=True)
+    departamento_proximo_chave: Mapped[str | None] = mapped_column(
+        String(40), nullable=True
+    )
+    departamento_anterior_chave: Mapped[str | None] = mapped_column(
+        String(40), nullable=True
+    )
     criado_por_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("usuarios.id", ondelete="SET NULL"),
         nullable=True,
@@ -138,6 +155,34 @@ class ProtocolHistory(Base):
     actor_nome: Mapped[str] = mapped_column(String(200))
     actor_role: Mapped[str] = mapped_column(String(40))
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, index=True)
+
+
+class MentionNotification(Base):
+    __tablename__ = "notificacoes_mencoes"
+    __table_args__ = (
+        UniqueConstraint(
+            "history_id",
+            "recipient_user_id",
+            name="uq_mencoes_historico_usuario",
+        ),
+        Index(
+            "ix_mencoes_usuario_lida_criada",
+            "recipient_user_id",
+            "read_at",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    recipient_user_id: Mapped[int] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="CASCADE"),
+        index=True,
+    )
+    history_id: Mapped[int] = mapped_column(
+        ForeignKey("protocolo_historico.id", ondelete="CASCADE"),
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    read_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class LoginAttempt(Base):

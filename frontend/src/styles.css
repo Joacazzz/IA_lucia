@@ -143,6 +143,7 @@ tr:hover td { background:#f8fbf9; }
 @keyframes fi  { from{opacity:0} to{opacity:1} }
 @keyframes su  { from{transform:translateY(14px);opacity:0} to{transform:translateY(0);opacity:1} }
 .modal { background:var(--bg2); border:1px solid var(--b); border-radius:var(--rl); width:500px; max-width:95vw; max-height:88vh; overflow-y:auto; box-shadow:0 20px 60px rgba(25,49,40,.18); animation:su .2s ease; }
+.modal-wide { width:760px; }
 .modal-hd { padding:18px 22px 14px; border-bottom:1px solid var(--b); display:flex; align-items:center; justify-content:space-between; }
 .modal-title { font-size:15px; font-weight:500; }
 .modal-bd { padding:18px 22px; }
@@ -190,13 +191,31 @@ tr:hover td { background:#f8fbf9; }
 .sla-late { color:var(--red); font-weight:600; white-space:nowrap; }
 .protocol-history { border-top:1px solid var(--b); margin-top:16px; padding-top:16px; }
 .protocol-comment-form { display:grid; gap:8px; margin:12px 0 16px; }
+.protocol-comment-form .ft { min-height:150px; font-size:14px; }
 .protocol-comment-form .btn { justify-self:end; }
-.protocol-history-list { display:grid; gap:10px; margin-top:12px; }
-.protocol-history-item { border:1px solid var(--b); border-radius:var(--r); padding:11px 12px; }
+.protocol-history-list { display:grid; gap:10px; margin-top:12px; max-height:340px; overflow-y:auto; padding-right:4px; }
+.protocol-history-item { border:1px solid var(--b); border-radius:var(--r); padding:14px; }
 .protocol-history-head { display:flex; justify-content:space-between; gap:12px; font-size:12px; }
 .protocol-history-head span,.protocol-history-meta { color:var(--t3); font-size:11px; }
 .protocol-history-meta { margin-top:5px; }
-.protocol-comment { white-space:pre-wrap; color:var(--t); font-size:13px; margin-top:8px; }
+.protocol-comment { white-space:pre-wrap; color:var(--t); font-size:14px; line-height:1.6; margin-top:8px; }
+.mention-input-wrap { position:relative; }
+.mention-suggestions { position:absolute; z-index:20; top:calc(100% + 4px); left:0; right:0; max-height:190px; overflow-y:auto; background:var(--bg2); border:1px solid var(--b2); border-radius:var(--r); box-shadow:0 8px 22px rgba(35,58,52,.14); }
+.mention-suggestions button { width:100%; display:flex; justify-content:space-between; gap:12px; padding:9px 12px; border:0; border-bottom:1px solid var(--b); background:transparent; color:var(--t); text-align:left; cursor:pointer; font:13px 'DM Sans',sans-serif; }
+.mention-suggestions button:last-child { border-bottom:0; }
+.mention-suggestions button:hover { background:var(--bg3); }
+.mention-suggestions span { color:var(--t3); font-size:11px; }
+.queue-handoff-hint { margin:8px 0; padding:10px 12px; border-radius:var(--r); background:var(--acc-g); color:var(--acc2); font-size:12px; }
+.form-hint { margin-top:5px; color:var(--t3); font-size:11px; }
+.mentions-list { display:grid; }
+.mention-item { padding:18px 20px; border-bottom:1px solid var(--b); }
+.mention-item:last-child { border-bottom:0; }
+.mention-unread { background:var(--acc-g); }
+.mention-item-head { display:flex; justify-content:space-between; gap:12px; }
+.mention-item-head strong { font-size:13px; }
+.mention-meta { color:var(--t3); font-size:11px; margin-top:3px; }
+.mention-new { color:var(--acc); font-size:11px; font-weight:600; }
+.mention-item .mention-comment { margin:10px 0 12px; padding:10px 12px; border-left:3px solid var(--acc); background:var(--bg3); border-radius:0 var(--r) var(--r) 0; }
 .filters    { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 
 /* ── Adicionados na refatoração ── */

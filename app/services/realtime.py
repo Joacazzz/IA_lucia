@@ -49,10 +49,31 @@ class WSManager:
         ]
         if not conns:
             return
-        results = await asyncio.gather(*(c.send_json(msg) for c in conns), return_exceptions=True)
+        results = await asyncio.gather(
+            *(
+                c.send_json(self._message_for_user(msg, self._conns[c][2]))
+                for c in conns
+            ),
+            return_exceptions=True,
+        )
         for c, r in zip(conns, results):
             if isinstance(r, Exception):
                 self.disconnect(c)
+
+    @staticmethod
+    def _message_for_user(msg: dict, user_id: int) -> dict:
+        message = {
+            key: value
+            for key, value in msg.items()
+            if key != "mencionados_user_ids"
+        }
+        if user_id in msg.get("mencionados_user_ids", []):
+            message["tipo"] = "nova_mencao"
+            message["mensagem"] = (
+                f"{msg.get('ator_nome', 'Alguém')} mencionou você "
+                f"no protocolo {msg.get('protocolo', '')}."
+            )
+        return message
 
 
 manager = WSManager()

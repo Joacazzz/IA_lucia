@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-export default function Modal({ title, onClose, footer, children }) {
+export default function Modal({ title, onClose, footer, children, size = "default" }) {
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -9,7 +9,7 @@ export default function Modal({ title, onClose, footer, children }) {
 
   return (
     <div className="overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal">
+      <div className={`modal ${size === "wide" ? "modal-wide" : ""}`}>
         <div className="modal-hd">
           <div className="modal-title">{title}</div>
           <button className="close-btn" onClick={onClose}>×</button>

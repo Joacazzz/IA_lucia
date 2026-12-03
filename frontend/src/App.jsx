@@ -4,6 +4,7 @@ import LoginPage from "./components/LoginPage";
 import { useToast } from "./components/Toasts";
 import { useRealtime } from "./hooks/useRealtime";
 import Departamentos from "./pages/Departamentos";
+import Mencoes from "./pages/Mencoes";
 import Notificacoes from "./pages/Notificacoes";
 import Protocolos from "./pages/Protocolos";
 import Roles from "./pages/Roles";
@@ -17,6 +18,7 @@ const TITLES = {
   protocolos: "Protocolos",
   departamentos: "Departamentos",
   notificacoes: "Notificações",
+  mencoes: "Menções",
   roles: "Roles e permissões",
   usuarios: "Usuários",
 };
@@ -63,6 +65,8 @@ export default function App() {
   const [page, setPage] = useState("dashboard");
   const [deptos, setDeptos] = useState([]);
   const [abertos, setAbertos] = useState(0);
+  const [unreadMentions, setUnreadMentions] = useState(0);
+  const [focusProtocolNumber, setFocusProtocolNumber] = useState(null);
   const notificationEmail = user?.email || "";
   const [notificationState, setNotificationState] = useState(
     () => readNotificationState(session.user()?.email),
@@ -76,6 +80,15 @@ export default function App() {
     (permission) => user?.permissoes?.includes(permission) ?? false,
     [user?.permissoes],
   );
+  const refreshMentionCount = useCallback(() => {
+    if (!token || API_CONFIG_ERROR || !can("protocolos.read")) {
+      setUnreadMentions(0);
+      return;
+    }
+    api.get("/notificacoes/mencoes?limit=1")
+      .then((data) => setUnreadMentions(data.unread_count))
+      .catch((error) => toast(error.message, "error"));
+  }, [token, can, toast]);
   const reloadDeptos = useCallback(() => {
     if (API_CONFIG_ERROR) return;
     api.get("/departamentos").then(setDeptos).catch((e) => toast(e.message, "error"));
@@ -128,6 +141,10 @@ export default function App() {
     api.list("/protocolos?status=Aberto&limit=1").then((r) => setAbertos(r.total)).catch(() => {});
   }, [token, refreshKey, can]);
 
+  useEffect(() => {
+    refreshMentionCount();
+  }, [refreshMentionCount, refreshKey]);
+
   // Eventos em tempo real: agrupa rajadas num único refresh (500 ms).
   const timer = useRef();
   const onEvent = useCallback((ev) => {
@@ -141,10 +158,11 @@ export default function App() {
     notificationStateRef.current = updated;
     setNotificationState(updated);
     saveNotificationState(notificationEmail, updated);
-    toast(ev.mensagem, "info");
+    toast(ev.mensagem, ev.tipo === "nova_mencao" ? "success" : "info");
+    if (ev.tipo === "nova_mencao") refreshMentionCount();
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setRefreshKey((k) => k + 1), 500);
-  }, [notificationEmail, toast]);
+  }, [notificationEmail, refreshMentionCount, toast]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   useRealtime(!API_CONFIG_ERROR && can("protocolos.read") ? token : null, onEvent, setOnline);
@@ -164,6 +182,11 @@ export default function App() {
     setNotificationState(updated);
     saveNotificationState(notificationEmail, updated);
   };
+  const openMentionedProtocol = useCallback((numero) => {
+    setFocusProtocolNumber(numero);
+    setPage("protocolos");
+  }, []);
+  const clearFocusProtocol = useCallback(() => setFocusProtocolNumber(null), []);
 
   const canManageRoles = can("roles.read")
     && ["ti", "dev"].includes(user?.departamento_chave);
@@ -173,6 +196,7 @@ export default function App() {
     { id: "departamentos", icon: "🏢", label: "Departamentos", permission: "departamentos.read" },
     { id: "roles", icon: "🔐", label: "Roles e permissões", permission: "roles.read", sector: true },
     { id: "usuarios", icon: "👥", label: "Usuários", permission: "usuarios.read" },
+    { id: "mencoes", icon: "@", label: "Menções", permission: "protocolos.read", notif: unreadMentions || null },
     { id: "notificacoes", icon: "🔔", label: "Notificações", permission: "protocolos.read", notif: unread || null },
   ].filter((item) => (!item.permission || can(item.permission))
     && (!item.sector || canManageRoles));
@@ -251,7 +275,7 @@ export default function App() {
           <Suspense fallback={<div className="loading-line">Carregando…</div>}>
             {page === "dashboard" && can("dashboard.read") && <Dashboard deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} />}
           </Suspense>
-            {page === "protocolos" && can("protocolos.read") && <Protocolos deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} onChanged={bump} permissions={user?.permissoes || []} user={user} />}
+            {page === "protocolos" && can("protocolos.read") && <Protocolos deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} onChanged={bump} permissions={user?.permissoes || []} user={user} focusProtocolNumber={focusProtocolNumber} onProtocolFocused={clearFocusProtocol} />}
             {page === "departamentos" && can("departamentos.read") && <Departamentos deptos={deptos} canUpdate={can("departamentos.update")} onUpdated={reloadDeptos} />}
             {page === "roles" && canManageRoles && <Roles />}
             {page === "usuarios" && can("usuarios.read") && (
@@ -266,6 +290,7 @@ export default function App() {
                 }}
               />
             )}
+            {page === "mencoes" && can("protocolos.read") && <Mencoes onOpenProtocol={openMentionedProtocol} onUnreadChange={setUnreadMentions} />}
             {page === "notificacoes" && <Notificacoes notifs={notifs} clear={clearNotifications} />}
             {!nav.some((item) => item.id === page) && <div className="empty-text">Seu papel não possui acesso a esta área.</div>}
         </div>
