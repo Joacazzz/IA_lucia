@@ -5,8 +5,6 @@ services:
       POSTGRES_DB: lucia
       POSTGRES_USER: lucia
       POSTGRES_PASSWORD: lucia
-    ports:
-      - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +20,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://lucia:lucia@postgres:5432/lucia
       SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY antes de iniciar}
-      CORS_ORIGINS: http://localhost:5173
+      CORS_ORIGINS: "http://localhost:5173,http://${LAN_HOST:-localhost}:5173"
     ports:
       - "8000:8000"
     depends_on:
@@ -34,7 +32,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_URL: http://localhost:8000
+        VITE_API_URL: "http://${LAN_HOST:-localhost}:8000"
     ports:
       - "5173:80"
     depends_on:

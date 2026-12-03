@@ -52,6 +52,15 @@ a documentação da API. Para parar os serviços, use `Ctrl+C` e depois
 `docker compose down`. Os dados do PostgreSQL permanecem no volume para a próxima
 execução. Para removê-los também, use `docker compose down -v`.
 
+Para permitir testes em outra máquina da mesma rede, copie `.env.example` para
+`.env`, defina `SECRET_KEY` com uma chave aleatória e `LAN_HOST` com o IPv4
+local desta máquina. Se a aplicação já estiver em uso, mantenha a `SECRET_KEY`
+atual para preservar as sessões. Depois reconstrua os serviços com
+`docker compose up -d --build`. A outra máquina acessa
+`http://<LAN_HOST>:5173`. O IP pode mudar conforme a rede; confira novamente
+antes de compartilhar. O PostgreSQL fica apenas na rede interna do Docker e não
+é publicado no host.
+
 O container aplica `alembic upgrade head` antes de iniciar a API. O primeiro
 início cria os dados iniciais. Se `ADMIN_PASSWORD` não estiver
 configurada, a senha aleatória do administrador inicial aparece nos logs da
