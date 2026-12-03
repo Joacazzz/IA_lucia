@@ -25,7 +25,7 @@ export default function LoginPage({ onLogin }) {
     <div className="login-wrap">
       <form className="login-card" onSubmit={entrar}>
         <div className="login-logo">Lucía</div>
-        <div className="login-sub">Sua central para organizar os atendimentos com tranquilidade.</div>
+        <div className="login-sub">Organize solicitações internas entre setores.</div>
         {erro && <div className="login-err">{erro}</div>}
         <div className="fg">
           <label className="fl">E-mail</label>

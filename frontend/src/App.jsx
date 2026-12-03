@@ -240,7 +240,7 @@ export default function App() {
         <div className="topbar">
           <div>
             <div className="topbar-title">{TITLES[page]}</div>
-            <div className="topbar-sub">Central de Atendimento ao Cidadão</div>
+            <div className="topbar-sub">Solicitações internas entre setores</div>
           </div>
           <div style={{ fontSize: 12, color: "var(--t3)", fontFamily: "DM Mono,monospace" }}>
             {new Date().toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short", year: "numeric" })}

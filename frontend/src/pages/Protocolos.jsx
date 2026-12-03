@@ -76,7 +76,7 @@ export default function Protocolos({ deptos, deptosByKey, refreshKey, onChanged,
           <div className="empty"><div className="empty-icon">📋</div><div className="empty-text">Nenhum protocolo encontrado</div></div>
         ) : (
           <table style={{ opacity: loading ? 0.6 : 1 }}>
-            <thead><tr><th>Número</th><th>Solicitante</th><th>Origem → destino</th><th>Responsável</th><th>Status</th><th>SLA</th><th>Data</th><th></th></tr></thead>
+            <thead><tr><th>Número</th><th>Aberto por</th><th>Origem → destino</th><th>Responsável</th><th>Status</th><th>SLA</th><th>Data</th><th></th></tr></thead>
             <tbody>
               {data.items.map((p) => (
                 <tr key={p.numero}>
@@ -188,8 +188,8 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
     created: "Protocolo criado",
     status_changed: "Status alterado",
     description_updated: "Descrição atualizada",
-    assigned: "Atendente atribuído",
-    unassigned: "Atendente removido",
+    assigned: "Responsável atribuído",
+    unassigned: "Responsável removido",
     comment: "Comentário interno",
   };
 
@@ -202,7 +202,7 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
         {canUpdate && <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>{saving ? "Salvando…" : "Salvar alterações"}</button>}
       </>}
     >
-      {row("Solicitante", proto.criado_por_nome || "—")}
+      {row("Aberto por", proto.criado_por_nome || "—")}
       {row("Origem", deptoLabel(deptosByKey, proto.departamento_origem_chave))}
       {row("Destino", deptoLabel(deptosByKey, proto.departamento_chave))}
       {row("Abertura", fmtDate(proto.criado_em))}

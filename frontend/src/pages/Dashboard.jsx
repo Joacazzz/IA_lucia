@@ -73,7 +73,7 @@ export default function Dashboard({ deptos, deptosByKey, refreshKey }) {
   const cnt = (s) => resumo.por_status[s] || 0;
   const cards = [
     { label: "Total", val: resumo.total, color: "var(--acc)", sub: "todos os departamentos" },
-    { label: "Abertos", val: cnt("Aberto"), color: "var(--amb)", sub: "aguardando atendimento" },
+    { label: "Abertos", val: cnt("Aberto"), color: "var(--amb)", sub: "aguardando ação do setor de destino" },
     { label: "Em andamento", val: cnt("Em andamento"), color: "var(--pur)", sub: "sendo processados" },
     { label: "Resolvidos", val: cnt("Resolvido"), color: "var(--grn)", sub: "concluídos" },
     { label: "SLA atrasados", val: resumo.atrasados, color: "var(--red)", sub: "protocolos ativos fora do prazo" },
@@ -90,8 +90,8 @@ export default function Dashboard({ deptos, deptosByKey, refreshKey }) {
   return (
     <>
       <div className="dashboard-intro">
-        <h2>Um panorama do atendimento</h2>
-        <p>Acompanhe os pedidos e veja o que precisa de atenção hoje.</p>
+        <h2>Panorama das solicitações entre setores</h2>
+        <p>Acompanhe as solicitações e veja o que precisa de atenção hoje.</p>
       </div>
       <div className="stats-grid">
         {cards.map((s) => (
@@ -150,7 +150,7 @@ export default function Dashboard({ deptos, deptosByKey, refreshKey }) {
           <div className="empty"><div className="empty-text">Sem protocolos</div></div>
         ) : (
           <table>
-            <thead><tr><th>Número</th><th>Solicitante</th><th>Origem → destino</th><th>Status</th><th>Data</th></tr></thead>
+            <thead><tr><th>Número</th><th>Aberto por</th><th>Origem → destino</th><th>Status</th><th>Data</th></tr></thead>
             <tbody>
               {resumo.recentes.map((p) => (
                 <tr key={p.numero}>
