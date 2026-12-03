@@ -24,6 +24,12 @@ from ...services.realtime import manager
 
 router = APIRouter(prefix="/protocolos", tags=["Protocolos"])
 _TZ = ZoneInfo(settings.TIMEZONE)
+_TRANSICOES_STATUS = {
+    "Aberto": {"Em andamento", "Resolvido", "Cancelado"},
+    "Em andamento": {"Aberto", "Resolvido", "Cancelado"},
+    "Resolvido": set(),
+    "Cancelado": set(),
+}
 
 
 def _agora() -> str:
@@ -232,19 +238,16 @@ def atualizar(
     atualizacao = {}
     historicos = []
     if campos.get("status") and campos["status"] != p.status:
+        if campos["status"] not in _TRANSICOES_STATUS.get(p.status, set()):
+            raise HTTPException(
+                409,
+                f"Não é permitido alterar o status de {p.status} para {campos['status']}.",
+            )
         atualizacao["status"] = campos["status"]
         historicos.append((
             "status_changed",
             {"de": p.status, "para": campos["status"]},
         ))
-        if campos["status"] == "Resolvido":
-            atualizacao["resolvido_em"] = utcnow()
-        else:
-            atualizacao["resolvido_em"] = None
-        if campos["status"] == "Cancelado":
-            atualizacao["cancelado_em"] = utcnow()
-        elif p.status == "Cancelado":
-            atualizacao["cancelado_em"] = None
     if campos.get("descricao") and campos["descricao"] != p.descricao:
         atualizacao["descricao"] = campos["descricao"]
         historicos.append(("description_updated", {}))
@@ -282,12 +285,12 @@ def atualizar(
     if atualizacao:
         agora = utcnow()
         atualizacao["atualizado_em"] = agora
-        if campos.get("status") and campos["status"] != p.status:
+        if "status" in atualizacao:
             atualizacao["resolvido_em"] = (
-                agora if campos["status"] == "Resolvido" else None
+                agora if atualizacao["status"] == "Resolvido" else None
             )
             atualizacao["cancelado_em"] = (
-                agora if campos["status"] == "Cancelado" else None
+                agora if atualizacao["status"] == "Cancelado" else None
             )
         if desassociar and "responsavel_user_id" in atualizacao:
             atualizacao["responsavel_nome"] = None

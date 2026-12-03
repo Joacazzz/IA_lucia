@@ -1,6 +1,6 @@
 import os
 
-os.environ["DATABASE_URL"] = "sqlite://"
+os.environ.setdefault("DATABASE_URL", "sqlite://")
 os.environ["SECRET_KEY"] = "teste-secret-key-com-tamanho-suficiente-123456"
 os.environ["ADMIN_PASSWORD"] = "senha-de-teste-1"
 
@@ -13,17 +13,21 @@ from sqlalchemy.pool import StaticPool
 from app.db import database
 from app.db.models import Base
 
-database.engine = create_engine(
-    "sqlite://",
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
-)
+database_url = os.environ["DATABASE_URL"]
+engine_options = {}
+if database_url.startswith("sqlite"):
+    engine_options = {
+        "connect_args": {"check_same_thread": False},
+        "poolclass": StaticPool,
+    }
+database.engine = create_engine(database_url, **engine_options)
 database.SessionLocal = sessionmaker(
     bind=database.engine,
     autoflush=False,
     expire_on_commit=False,
 )
-Base.metadata.create_all(database.engine)
+if database.engine.dialect.name == "sqlite":
+    Base.metadata.create_all(database.engine)
 
 from app.main import app
 

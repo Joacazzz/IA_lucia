@@ -252,8 +252,10 @@ npm run build
 
 Para produção, configure `DATABASE_URL` com a URL de um PostgreSQL gerenciado,
 além de `SECRET_KEY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` e `CORS_ORIGINS`. Não use
-as credenciais locais do Compose em produção. O arquivo `main.tf` foi mantido,
-mas não faz parte do fluxo de configuração atual.
+as credenciais locais do Compose em produção. O `render.yaml` declara o recurso
+`lucia-postgres`, mas a API continua usando `DATABASE_URL` configurada
+manualmente para preservar a conexão existente. O plano Free do Render tem
+validade limitada e não deve ser usado para dados de produção.
 
 ## Interface
 

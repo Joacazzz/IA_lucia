@@ -52,7 +52,6 @@ entrada compatível com `uvicorn app.main:app`.
 
 O backend usa PostgreSQL via `DATABASE_URL`. O Docker Compose fornece o banco
 local para desenvolvimento; em produção, configure um PostgreSQL gerenciado.
-`main.tf` foi mantido como arquivo legado e não faz parte do setup atual.
 
 ## Rodar local
 

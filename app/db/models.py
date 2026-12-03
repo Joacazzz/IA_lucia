@@ -4,6 +4,8 @@ from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Te
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import JSON
 
+from .documents import utcnow
+
 
 class Base(DeclarativeBase):
     pass
@@ -22,7 +24,7 @@ class User(Base):
     auth_version: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0", nullable=False
     )
-    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Department(Base):
@@ -50,7 +52,7 @@ class Role(Base):
     permissoes: Mapped[list[str]] = mapped_column(JSON)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     sistema: Mapped[bool] = mapped_column(Boolean, default=False)
-    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Attendant(Base):

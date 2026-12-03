@@ -166,6 +166,62 @@ def test_patch_status(client, auth):
     assert client.patch("/protocolos/nao-existe", headers=auth, json={"status": "Aberto"}).status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("status_final", "status_invalido", "campo_data"),
+    [
+        ("Resolvido", "Aberto", "resolvido_em"),
+        ("Cancelado", "Em andamento", "cancelado_em"),
+    ],
+)
+def test_status_final_nao_pode_ser_reaberto(
+    client,
+    auth,
+    status_final,
+    status_invalido,
+    campo_data,
+):
+    from sqlalchemy import select
+
+    from app.db import database
+    from app.db.models import Protocol
+
+    p = novo(client, auth).json()
+    finalizado = client.patch(
+        f"/protocolos/{p['numero']}",
+        headers=auth,
+        json={"status": status_final},
+    )
+    assert finalizado.status_code == 200
+
+    with database.SessionLocal() as db:
+        protocolo_finalizado = db.scalar(
+            select(Protocol).where(Protocol.numero == p["numero"])
+        )
+        assert protocolo_finalizado is not None
+        data_finalizacao = getattr(protocolo_finalizado, campo_data)
+        assert data_finalizacao is not None
+
+    transicao_invalida = client.patch(
+        f"/protocolos/{p['numero']}",
+        headers=auth,
+        json={"status": status_invalido},
+    )
+    assert transicao_invalida.status_code == 409
+
+    with database.SessionLocal() as db:
+        protocolo_atual = db.scalar(
+            select(Protocol).where(Protocol.numero == p["numero"])
+        )
+        assert protocolo_atual is not None
+        assert protocolo_atual.status == status_final
+        assert getattr(protocolo_atual, campo_data) == data_finalizacao
+    historico = client.get(
+        f"/protocolos/{p['numero']}/historico",
+        headers=auth,
+    ).json()
+    assert [item["event"] for item in historico].count("status_changed") == 1
+
+
 def test_dashboard_resumo(client, auth):
     r = client.get("/dashboard/resumo", headers=auth)
     assert r.status_code == 200

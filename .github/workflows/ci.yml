@@ -17,6 +17,22 @@ jobs:
   backend-tests:
     name: Backend tests (including RBAC)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: lucia
+          POSTGRES_USER: lucia
+          POSTGRES_PASSWORD: lucia
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lucia -d lucia"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql+psycopg://lucia:lucia@localhost:5432/lucia
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -32,6 +48,9 @@ jobs:
 
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
+
+      - name: Apply database migrations
+        run: alembic upgrade head
 
       - name: Run backend test suite
         run: python -m pytest -q

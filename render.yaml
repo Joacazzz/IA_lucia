@@ -1,3 +1,9 @@
+databases:
+  - name: lucia-postgres
+    databaseName: lucia
+    user: lucia
+    plan: free
+
 services:
   - type: web
     name: lucia-api
