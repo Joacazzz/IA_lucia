@@ -3,6 +3,7 @@ import { API_CONFIG_ERROR, api, session, setUnauthorizedHandler } from "./api";
 import LoginPage from "./components/LoginPage";
 import { useToast } from "./components/Toasts";
 import { useRealtime } from "./hooks/useRealtime";
+import { createId } from "./utils/id";
 import Departamentos from "./pages/Departamentos";
 import Mencoes from "./pages/Mencoes";
 import Notificacoes from "./pages/Notificacoes";
@@ -150,7 +151,7 @@ export default function App() {
   const onEvent = useCallback((ev) => {
     const updated = {
       notifications: [
-        { ...ev, id: crypto.randomUUID() },
+        { ...ev, id: createId() },
         ...notificationStateRef.current.notifications,
       ].slice(0, NOTIFICATIONS_LIMIT),
       unread: notificationStateRef.current.unread + 1,
