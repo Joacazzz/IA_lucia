@@ -4,35 +4,50 @@ import ChartWidget from "../components/ChartWidget";
 import { StatusBadge, STATUSES, deptoLabel, fmtDate } from "../utils";
 
 const COLORS = ["#bd8741", "#8374ad", "#568a70", "#bd6c68"];
-const GRID = "rgba(45,76,63,0.09)";
-const TICK = "#75877f";
-
-const DOUGHNUT_OPTS = {
-  responsive: true, maintainAspectRatio: false, cutout: "68%",
-  plugins: { legend: { position: "bottom", labels: { color: TICK, padding: 14, font: { size: 12 } } } },
-};
-const BAR_OPTS = {
-  indexAxis: "y", responsive: true, maintainAspectRatio: false,
-  plugins: { legend: { display: false } },
-  scales: {
-    x: { grid: { color: GRID }, ticks: { color: TICK, stepSize: 1 } },
-    y: { grid: { display: false }, ticks: { color: TICK, font: { size: 11 } } },
-  },
-};
-const LINE_OPTS = {
-  responsive: true, maintainAspectRatio: false,
-  plugins: { legend: { display: false } },
-  scales: {
-    x: { grid: { color: GRID }, ticks: { color: TICK } },
-    y: { grid: { color: GRID }, ticks: { color: TICK, stepSize: 1 }, min: 0 },
-  },
-};
 
 const ddmm = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
-export default function Dashboard({ deptos, deptosByKey, refreshKey }) {
+function chartOptions(theme) {
+  const tick = theme === "dark" ? "#a3b2aa" : "#75877f";
+  const grid = theme === "dark" ? "rgba(186,205,193,0.13)" : "rgba(45,76,63,0.09)";
+  return {
+    doughnut: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: "68%",
+      plugins: {
+        legend: {
+          position: "bottom",
+          labels: { color: tick, padding: 14, font: { size: 12 } },
+        },
+      },
+    },
+    bar: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: grid }, ticks: { color: tick, stepSize: 1 } },
+        y: { grid: { display: false }, ticks: { color: tick, font: { size: 11 } } },
+      },
+    },
+    line: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: grid }, ticks: { color: tick } },
+        y: { grid: { color: grid }, ticks: { color: tick, stepSize: 1 }, min: 0 },
+      },
+    },
+  };
+}
+
+export default function Dashboard({ deptos, deptosByKey, refreshKey, theme }) {
   const [resumo, setResumo] = useState(null);
   const [erro, setErro] = useState("");
+  const options = useMemo(() => chartOptions(theme), [theme]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -107,18 +122,18 @@ export default function Dashboard({ deptos, deptosByKey, refreshKey }) {
       <div className="charts-grid">
         <div className="card">
           <div className="card-hd"><div className="card-title">Distribuição por status</div></div>
-          <div className="chart-wrap"><ChartWidget type="doughnut" data={doughnut} options={DOUGHNUT_OPTS} height={220} /></div>
+          <div className="chart-wrap"><ChartWidget type="doughnut" data={doughnut} options={options.doughnut} height={220} /></div>
         </div>
         <div className="card">
           <div className="card-hd"><div className="card-title">Protocolos por departamento</div></div>
-          <div className="chart-wrap"><ChartWidget type="bar" data={bar} options={BAR_OPTS} height={220} /></div>
+          <div className="chart-wrap"><ChartWidget type="bar" data={bar} options={options.bar} height={220} /></div>
         </div>
       </div>
 
       <div style={{ marginBottom: 14 }}>
         <div className="card">
           <div className="card-hd"><div className="card-title">Tendência — últimos 7 dias</div></div>
-          <div className="chart-wrap"><ChartWidget type="line" data={line} options={LINE_OPTS} height={160} /></div>
+          <div className="chart-wrap"><ChartWidget type="line" data={line} options={options.line} height={160} /></div>
         </div>
       </div>
 

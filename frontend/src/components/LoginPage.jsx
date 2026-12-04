@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { api } from "../api";
+import ThemeToggle from "./ThemeToggle";
 
-export default function LoginPage({ onLogin }) {
+export default function LoginPage({ onLogin, theme, onToggleTheme }) {
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [loading, setLoading] = useState(false);
@@ -24,7 +25,10 @@ export default function LoginPage({ onLogin }) {
   return (
     <div className="login-wrap">
       <form className="login-card" onSubmit={entrar}>
-        <div className="login-logo">Lucía</div>
+        <div className="login-card-head">
+          <div className="login-logo">Lucía</div>
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+        </div>
         <div className="login-sub">Organize solicitações internas entre setores.</div>
         {erro && <div className="login-err">{erro}</div>}
         <div className="fg">

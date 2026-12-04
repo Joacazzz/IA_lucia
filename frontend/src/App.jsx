@@ -1,6 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { API_CONFIG_ERROR, api, session, setUnauthorizedHandler } from "./api";
 import LoginPage from "./components/LoginPage";
+import ThemeToggle from "./components/ThemeToggle";
 import { useToast } from "./components/Toasts";
 import { useRealtime } from "./hooks/useRealtime";
 import { createId } from "./utils/id";
@@ -25,6 +26,16 @@ const TITLES = {
 };
 
 const NOTIFICATIONS_LIMIT = 100;
+const THEME_STORAGE_KEY = "lucia_theme";
+
+function readThemePreference() {
+  try {
+    return localStorage.getItem(THEME_STORAGE_KEY) === "dark" ? "dark" : "light";
+  } catch (error) {
+    console.error("Não foi possível carregar o tema salvo.", error);
+    return "light";
+  }
+}
 
 function notificationStorageKey(email) {
   return `lucia_notifications:${email.trim().toLowerCase()}`;
@@ -61,6 +72,7 @@ function saveNotificationState(email, state) {
 
 export default function App() {
   const toast = useToast();
+  const [theme, setTheme] = useState(readThemePreference);
   const [token, setToken] = useState(session.token());
   const [user, setUser] = useState(session.user());
   const [page, setPage] = useState("dashboard");
@@ -81,6 +93,15 @@ export default function App() {
     (permission) => user?.permissoes?.includes(permission) ?? false,
     [user?.permissoes],
   );
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch (error) {
+      console.error("Não foi possível salvar o tema.", error);
+    }
+  }, [theme]);
+  const toggleTheme = () => setTheme((current) => current === "dark" ? "light" : "dark");
   const refreshMentionCount = useCallback(() => {
     if (!token || API_CONFIG_ERROR || !can("protocolos.read")) {
       setUnreadMentions(0);
@@ -221,7 +242,7 @@ export default function App() {
       </main>
     );
   }
-  if (!token) return <LoginPage onLogin={login} />;
+  if (!token) return <LoginPage onLogin={login} theme={theme} onToggleTheme={toggleTheme} />;
 
   const bump = () => setRefreshKey((k) => k + 1);
 
@@ -267,14 +288,17 @@ export default function App() {
             <div className="topbar-title">{TITLES[page]}</div>
             <div className="topbar-sub">Solicitações internas entre setores</div>
           </div>
-          <div style={{ fontSize: 12, color: "var(--t3)", fontFamily: "DM Mono,monospace" }}>
-            {new Date().toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short", year: "numeric" })}
+          <div className="topbar-actions">
+            <ThemeToggle theme={theme} onToggle={toggleTheme} />
+            <div className="topbar-date">
+              {new Date().toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short", year: "numeric" })}
+            </div>
           </div>
         </div>
 
         <div className="content">
           <Suspense fallback={<div className="loading-line">Carregando…</div>}>
-            {page === "dashboard" && can("dashboard.read") && <Dashboard deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} />}
+            {page === "dashboard" && can("dashboard.read") && <Dashboard deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} theme={theme} />}
           </Suspense>
             {page === "protocolos" && can("protocolos.read") && <Protocolos deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} onChanged={bump} permissions={user?.permissoes || []} user={user} focusProtocolNumber={focusProtocolNumber} onProtocolFocused={clearFocusProtocol} />}
             {page === "departamentos" && can("departamentos.read") && <Departamentos deptos={deptos} canUpdate={can("departamentos.update")} onUpdated={reloadDeptos} />}
