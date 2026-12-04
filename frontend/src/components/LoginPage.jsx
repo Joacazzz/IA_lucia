@@ -32,13 +32,13 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
         <div className="login-sub">Organize solicitações internas entre setores.</div>
         {erro && <div className="login-err">{erro}</div>}
         <div className="fg">
-          <label className="fl">E-mail</label>
-          <input className="fi" type="email" autoComplete="username" value={email}
+          <label className="fl" htmlFor="login-email">E-mail</label>
+          <input id="login-email" className="fi" type="email" autoComplete="username" value={email}
                  onChange={(e) => setEmail(e.target.value)} required autoFocus />
         </div>
         <div className="fg">
-          <label className="fl">Senha</label>
-          <input className="fi" type="password" autoComplete="current-password" value={senha}
+          <label className="fl" htmlFor="login-password">Senha</label>
+          <input id="login-password" className="fi" type="password" autoComplete="current-password" value={senha}
                  onChange={(e) => setSenha(e.target.value)} required />
         </div>
         <button className="btn btn-primary" type="submit" disabled={loading}

@@ -25,6 +25,7 @@ export default function Protocolos({
   const [page, setPage] = useState(0);
   const [data, setData] = useState({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [sel, setSel] = useState(null);
   const [novo, setNovo] = useState(false);
   const canCreate = permissions.includes("protocolos.create");
@@ -70,6 +71,52 @@ export default function Protocolos({
 
   const pages = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
 
+  async function exportarCsv() {
+    setExporting(true);
+    try {
+      const params = new URLSearchParams({ limit: "200", offset: "0" });
+      if (fDepto) params.set("departamento", fDepto);
+      if (fStatus) params.set("status", fStatus);
+      if (meus) params.set("meus", "true");
+      if (q) params.set("q", q);
+      const rows = [];
+      let total = data.total;
+      while (rows.length < total) {
+        params.set("offset", String(rows.length));
+        const pageResult = await api.list(`/protocolos?${params}`);
+        rows.push(...pageResult.items);
+        total = pageResult.total;
+        if (pageResult.items.length === 0) break;
+      }
+      const columns = [
+        ["Número", (item) => item.numero],
+        ["Aberto por", (item) => item.criado_por_nome],
+        ["Origem", (item) => deptoLabel(deptosByKey, item.departamento_origem_chave)],
+        ["Destino", (item) => deptoLabel(deptosByKey, item.departamento_chave)],
+        ["Responsável", (item) => item.responsavel_nome],
+        ["Status", (item) => item.status],
+        ["Descrição", (item) => item.descricao],
+        ["Data de abertura", (item) => item.criado_em],
+      ];
+      const csvValue = (value) => `"${String(value ?? "").replaceAll('"', '""')}"`;
+      const csv = [columns.map(([label]) => csvValue(label)).join(";"),
+        ...rows.map((item) => columns.map(([, getValue]) => csvValue(getValue(item))).join(";"))]
+        .join("\r\n");
+      const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `protocolos-filtrados-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast(`${rows.length} protocolo(s) exportado(s).`);
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <>
       <div className="card">
@@ -79,6 +126,9 @@ export default function Protocolos({
             <div className="card-sub">{data.total} registro(s)</div>
           </div>
           <div className="filters">
+            <button className="btn btn-ghost btn-sm" onClick={exportarCsv} disabled={exporting || loading || data.total === 0}>
+              {exporting ? "Exportando..." : "Exportar CSV"}
+            </button>
             <button className={`btn btn-sm ${meus ? "btn-primary" : "btn-ghost"}`} onClick={() => setMeus((value) => !value)}>
               {meus ? "Ver todos" : "Meus protocolos"}
             </button>
@@ -163,6 +213,7 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
   const [comentario, setComentario] = useState("");
   const [historyKey, setHistoryKey] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [confirmarCancelamento, setConfirmarCancelamento] = useState(null);
   const commentRef = useRef(null);
 
   useEffect(() => {
@@ -266,7 +317,15 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
       body.responsavel_user_id = responsavelId ? Number(responsavelId) : null;
     }
     if (!Object.keys(body).length) return onClose();
-    if (body.status === "Cancelado" && !window.confirm("Cancelar este protocolo? O histórico será mantido.")) return;
+    if (body.status === "Cancelado") {
+      setConfirmarCancelamento(body);
+      return;
+    }
+    await persistirAlteracoes(body);
+  }
+
+  async function persistirAlteracoes(body) {
+    setConfirmarCancelamento(false);
     setSaving(true);
     try {
       await api.patch(`/protocolos/${proto.numero}`, body);
@@ -295,8 +354,14 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
       title={<>Protocolo <span className="mono">{proto.numero}</span></>}
       onClose={onClose}
       footer={<>
-        <button className="btn btn-ghost btn-sm" onClick={onClose}>Fechar</button>
-        {canUpdate && <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>
+        <button className="btn btn-ghost btn-sm" onClick={confirmarCancelamento ? () => setConfirmarCancelamento(false) : onClose} disabled={saving}>
+          {confirmarCancelamento ? "Voltar" : "Fechar"}
+        </button>
+        {canUpdate && confirmarCancelamento ? (
+          <button className="btn btn-danger btn-sm" onClick={() => persistirAlteracoes(confirmarCancelamento)} disabled={saving}>
+            {saving ? "Cancelando..." : "Confirmar cancelamento"}
+          </button>
+        ) : canUpdate && <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>
           {saving
             ? "Salvando…"
             : status === "Resolvido" && proto.departamento_proximo_chave
@@ -305,6 +370,9 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
         </button>}
       </>}
     >
+      {confirmarCancelamento && <div className="api-banner" role="alert">
+        Confirma o cancelamento deste protocolo? O histórico será mantido.
+      </div>}
       {row("Aberto por", proto.criado_por_nome || "—")}
       {row("Origem", deptoLabel(deptosByKey, proto.departamento_origem_chave))}
       {row("Setor atual", deptoLabel(deptosByKey, proto.departamento_chave))}

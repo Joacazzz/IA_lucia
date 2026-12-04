@@ -22,6 +22,8 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
   const [newPassword, setNewPassword] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [busca, setBusca] = useState("");
+  const [confirmingDeactivation, setConfirmingDeactivation] = useState(null);
 
   useEffect(() => {
     Promise.all([api.get("/usuarios"), api.get("/roles")])
@@ -92,11 +94,19 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
 
   async function toggleActive(account) {
     const active = !account.ativo;
-    if (!active && !window.confirm(`Desativar a conta de ${account.nome}?`)) return;
+    if (!active) {
+      setConfirmingDeactivation(account);
+      return;
+    }
+    await updateActive(account, active);
+  }
+
+  async function updateActive(account, active) {
     setSaving(true);
     try {
       const updated = await api.patch(`/usuarios/${account.id}`, { ativo: active });
       setUsuarios((current) => current.map((item) => item.id === updated.id ? updated : item));
+      setConfirmingDeactivation(null);
       toast(active ? "Usuário reativado." : "Usuário desativado.");
     } catch (e) {
       toast(e.message, "error");
@@ -104,6 +114,17 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
       setSaving(false);
     }
   }
+
+  const query = busca.trim().toLocaleLowerCase();
+  const usuariosFiltrados = usuarios.filter((account) => (
+    !query || [
+      account.nome,
+      account.email,
+      account.departamento_chave || "",
+      deptos.find((department) => department.chave === account.departamento_chave)?.nome || "",
+    ]
+      .some((value) => value.toLocaleLowerCase().includes(query))
+  ));
 
   async function resetPassword(event) {
     event.preventDefault();
@@ -135,11 +156,18 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
             </div>
           </div>
         </div>
+        <div className="filters" style={{ padding: "0 16px" }}>
+          <input className="input" type="search" aria-label="Buscar usuários por nome, e-mail ou setor"
+                 placeholder="Buscar nome, e-mail ou setor..." value={busca}
+                 onChange={(event) => setBusca(event.target.value)} />
+        </div>
         {usuarios.length === 0 ? (
           <div className="empty"><div className="empty-text">Nenhum usuário cadastrado</div></div>
         ) : (
-          <div className="role-list">
-            {usuarios.map((account) => (
+          usuariosFiltrados.length === 0 ? (
+            <div className="empty"><div className="empty-text">Nenhum usuário corresponde à busca</div></div>
+          ) : <div className="role-list">
+            {usuariosFiltrados.map((account) => (
               <article className="role-item" key={account.id}>
                 <div className="role-item-head">
                   <strong>{account.nome}</strong>
@@ -291,6 +319,20 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
             </div>
             <div className="card-sub">As sessões existentes serão encerradas.</div>
           </form>
+        </Modal>
+      )}
+      {confirmingDeactivation && (
+        <Modal
+          title="Desativar usuário"
+          onClose={() => setConfirmingDeactivation(null)}
+          footer={<>
+            <button className="btn btn-ghost btn-sm" onClick={() => setConfirmingDeactivation(null)} disabled={saving}>Cancelar</button>
+            <button className="btn btn-danger btn-sm" onClick={() => updateActive(confirmingDeactivation, false)} disabled={saving}>
+              {saving ? "Desativando..." : "Desativar usuário"}
+            </button>
+          </>}
+        >
+          <p>Tem certeza de que deseja desativar a conta de <strong>{confirmingDeactivation.nome}</strong>?</p>
         </Modal>
       )}
     </div>

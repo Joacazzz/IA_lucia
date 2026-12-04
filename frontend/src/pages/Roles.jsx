@@ -11,6 +11,7 @@ export default function Roles() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [recursoFiltro, setRecursoFiltro] = useState("");
 
   useEffect(() => {
     Promise.all([api.get("/roles"), api.get("/roles/permissoes")])
@@ -33,6 +34,21 @@ export default function Roles() {
       permissoes: current.permissoes.includes(code)
         ? current.permissoes.filter((permission) => permission !== code)
         : [...current.permissoes, code],
+    }));
+  };
+
+  const resources = [...new Set(permissions.map((permission) => permission.codigo.split(".")[0]))].sort();
+  const visiblePermissions = permissions.filter((permission) => (
+    !recursoFiltro || permission.codigo.startsWith(`${recursoFiltro}.`)
+  ));
+  const visibleSelected = visiblePermissions.filter((permission) => form.permissoes.includes(permission.codigo));
+  const toggleVisiblePermissions = () => {
+    const allSelected = visiblePermissions.length > 0 && visibleSelected.length === visiblePermissions.length;
+    setForm((current) => ({
+      ...current,
+      permissoes: allSelected
+        ? current.permissoes.filter((code) => !visiblePermissions.some((permission) => permission.codigo === code))
+        : [...new Set([...current.permissoes, ...visiblePermissions.map((permission) => permission.codigo)])],
     }));
   };
 
@@ -106,7 +122,21 @@ export default function Roles() {
           </div>
           <fieldset className="role-permissions">
             <legend className="fl">Permissões</legend>
-            {permissions.map((permission) => (
+            <div className="filters" style={{ marginBottom: 10 }}>
+              <label className="fl" htmlFor="permission-resource-filter" style={{ margin: 0 }}>Recurso</label>
+              <select id="permission-resource-filter" className="select" value={recursoFiltro}
+                      onChange={(event) => setRecursoFiltro(event.target.value)}>
+                <option value="">Todos os recursos</option>
+                {resources.map((resource) => <option key={resource} value={resource}>{resource}.*</option>)}
+              </select>
+              <button className="btn btn-ghost btn-sm" type="button" onClick={toggleVisiblePermissions}
+                      disabled={visiblePermissions.length === 0}>
+                {visiblePermissions.length > 0 && visibleSelected.length === visiblePermissions.length
+                  ? "Desmarcar visíveis" : "Selecionar visíveis"}
+              </button>
+              <span className="card-sub">{visibleSelected.length} de {visiblePermissions.length} visíveis</span>
+            </div>
+            {visiblePermissions.map((permission) => (
               <label className="role-permission" key={permission.codigo}>
                 <input type="checkbox" checked={form.permissoes.includes(permission.codigo)}
                        onChange={() => togglePermission(permission.codigo)} />
