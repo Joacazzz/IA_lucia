@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { API_CONFIG_ERROR, api, session, setUnauthorizedHandler } from "./api";
 import LoginPage from "./components/LoginPage";
 import ThemeToggle from "./components/ThemeToggle";
+import Modal from "./components/Modal";
 import { useToast } from "./components/Toasts";
 import { useRealtime } from "./hooks/useRealtime";
 import { createId } from "./utils/id";
@@ -80,6 +81,7 @@ export default function App() {
   const [abertos, setAbertos] = useState(0);
   const [unreadMentions, setUnreadMentions] = useState(0);
   const [focusProtocolNumber, setFocusProtocolNumber] = useState(null);
+  const [senhaModalAberto, setSenhaModalAberto] = useState(false);
   const notificationEmail = user?.email || "";
   const [notificationState, setNotificationState] = useState(
     () => readNotificationState(session.user()?.email),
@@ -209,6 +211,7 @@ export default function App() {
     setPage("protocolos");
   }, []);
   const clearFocusProtocol = useCallback(() => setFocusProtocolNumber(null), []);
+  const openProtocolFromNotification = openMentionedProtocol;
 
   const canManageRoles = can("roles.read")
     && ["ti", "dev"].includes(user?.departamento_chave);
@@ -275,6 +278,9 @@ export default function App() {
             </div>
           )}
           <button className="logout-btn" onClick={logout}>Sair da conta</button>
+          <button className="logout-btn" style={{ marginTop: 6 }} onClick={() => setSenhaModalAberto(true)}>
+            Alterar minha senha
+          </button>
           <div style={{ marginTop: 8 }}>
             <span className={`conn-dot ${online ? "on" : ""}`} />
             {online ? "Tempo real conectado" : "Reconectando…"}
@@ -316,10 +322,77 @@ export default function App() {
               />
             )}
             {page === "mencoes" && can("protocolos.read") && <Mencoes onOpenProtocol={openMentionedProtocol} onUnreadChange={setUnreadMentions} />}
-            {page === "notificacoes" && <Notificacoes notifs={notifs} clear={clearNotifications} />}
+            {page === "notificacoes" && <Notificacoes notifs={notifs} clear={clearNotifications} onOpenProtocol={openProtocolFromNotification} />}
             {!nav.some((item) => item.id === page) && <div className="empty-text">Seu papel não possui acesso a esta área.</div>}
         </div>
       </div>
+      {senhaModalAberto && <TrocarSenhaModal onClose={() => setSenhaModalAberto(false)} onChanged={logout} />}
     </div>
+  );
+}
+
+function TrocarSenhaModal({ onClose, onChanged }) {
+  const toast = useToast();
+  const [senhaAtual, setSenhaAtual] = useState("");
+  const [senhaNova, setSenhaNova] = useState("");
+  const [confirmacao, setConfirmacao] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event) {
+    event.preventDefault();
+    if (senhaNova !== confirmacao) {
+      setError("A confirmação não corresponde à nova senha.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const result = await api.post("/auth/trocar-senha", {
+        senha_atual: senhaAtual,
+        senha_nova: senhaNova,
+      });
+      toast(result.mensagem || "Senha alterada.");
+      onChanged();
+    } catch (e) {
+      setError(e.message);
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="Alterar minha senha"
+      onClose={onClose}
+      footer={<>
+        <button className="btn btn-ghost btn-sm" onClick={onClose} disabled={saving}>Cancelar</button>
+        <button className="btn btn-primary btn-sm" type="submit" form="change-password-form"
+                disabled={saving || senhaNova.length < 8 || !senhaAtual || senhaNova !== confirmacao}>
+          {saving ? "Alterando..." : "Alterar senha"}
+        </button>
+      </>}
+    >
+      {error && <div className="login-err" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
+      <form id="change-password-form" className="role-form" onSubmit={submit}>
+        <div className="fg">
+          <label className="fl" htmlFor="current-password">Senha atual *</label>
+          <input id="current-password" className="fi" type="password" autoComplete="current-password"
+                 required value={senhaAtual} onChange={(event) => setSenhaAtual(event.target.value)} />
+        </div>
+        <div className="fg">
+          <label className="fl" htmlFor="new-password">Nova senha *</label>
+          <input id="new-password" className="fi" type="password" autoComplete="new-password"
+                 minLength={8} maxLength={72} required value={senhaNova}
+                 onChange={(event) => setSenhaNova(event.target.value)} />
+        </div>
+        <div className="fg">
+          <label className="fl" htmlFor="confirm-password">Confirmar nova senha *</label>
+          <input id="confirm-password" className="fi" type="password" autoComplete="new-password"
+                 minLength={8} maxLength={72} required value={confirmacao}
+                 onChange={(event) => setConfirmacao(event.target.value)} />
+        </div>
+        <div className="form-hint">Após a troca, você precisará entrar novamente.</div>
+      </form>
+    </Modal>
   );
 }

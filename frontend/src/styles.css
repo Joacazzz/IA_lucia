@@ -180,6 +180,8 @@ tr:hover td { background:var(--table-hover); }
 
 /* ── NOTIF ──────────────────────────────────────────────── */
 .notif-item { display:flex; gap:12px; padding:14px 16px; border-bottom:1px solid var(--b); align-items:flex-start; transition:background .15s; }
+.notif-link { width:100%; border:0; background:transparent; color:var(--t); font:inherit; text-align:left; cursor:pointer; }
+.notif-link:disabled { cursor:default; }
 .notif-item:hover { background:var(--bg3); }
 .notif-item:last-child { border-bottom:none; }
 .notif-icon { width:32px; height:32px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:13px; flex-shrink:0; margin-top:2px; }

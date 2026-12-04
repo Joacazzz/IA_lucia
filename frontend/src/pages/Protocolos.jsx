@@ -19,6 +19,8 @@ export default function Protocolos({
   const toast = useToast();
   const [fDepto, setFDepto] = useState("");
   const [fStatus, setFStatus] = useState("");
+  const [fAtrasados, setFAtrasados] = useState(false);
+  const [ordenacao, setOrdenacao] = useState("atualizacao");
   const [meus, setMeus] = useState(false);
   const [busca, setBusca] = useState("");
   const q = useDebounced(busca.trim(), 350);
@@ -33,13 +35,15 @@ export default function Protocolos({
   const isAdmin = user?.papel === "admin";
 
   // Mudou filtro → volta para a primeira página.
-  useEffect(() => { setPage(0); }, [fDepto, fStatus, q, meus]);
+  useEffect(() => { setPage(0); }, [fDepto, fStatus, fAtrasados, ordenacao, q, meus]);
 
   useEffect(() => {
     const ctrl = new AbortController();
     const params = new URLSearchParams({ limit: PAGE_SIZE, offset: page * PAGE_SIZE });
     if (fDepto) params.set("departamento", fDepto);
     if (fStatus) params.set("status", fStatus);
+    if (fAtrasados) params.set("atrasados", "true");
+    params.set("ordenar", ordenacao);
     if (meus) params.set("meus", "true");
     if (q) params.set("q", q);
     setLoading(true);
@@ -51,7 +55,7 @@ export default function Protocolos({
         setLoading(false);
       });
     return () => ctrl.abort();
-  }, [fDepto, fStatus, meus, q, page, refreshKey, toast]);
+  }, [fDepto, fStatus, fAtrasados, ordenacao, meus, q, page, refreshKey, toast]);
 
   useEffect(() => {
     if (!focusProtocolNumber) return undefined;
@@ -77,6 +81,8 @@ export default function Protocolos({
       const params = new URLSearchParams({ limit: "200", offset: "0" });
       if (fDepto) params.set("departamento", fDepto);
       if (fStatus) params.set("status", fStatus);
+      if (fAtrasados) params.set("atrasados", "true");
+      params.set("ordenar", ordenacao);
       if (meus) params.set("meus", "true");
       if (q) params.set("q", q);
       const rows = [];
@@ -96,6 +102,7 @@ export default function Protocolos({
         ["Responsável", (item) => item.responsavel_nome],
         ["Status", (item) => item.status],
         ["Descrição", (item) => item.descricao],
+        ["Última atualização", (item) => item.atualizado_em],
         ["Data de abertura", (item) => item.criado_em],
       ];
       const csvValue = (value) => `"${String(value ?? "").replaceAll('"', '""')}"`;
@@ -141,6 +148,15 @@ export default function Protocolos({
               <option value="">Todos os status</option>
               {STATUSES.map((s) => <option key={s}>{s}</option>)}
             </select>
+            <button className={`btn btn-sm ${fAtrasados ? "btn-primary" : "btn-ghost"}`}
+                    aria-pressed={fAtrasados} onClick={() => setFAtrasados((value) => !value)}>
+              {fAtrasados ? "Só atrasados" : "Filtrar atrasados"}
+            </button>
+            <select className="select" aria-label="Ordenar protocolos" value={ordenacao}
+                    onChange={(event) => setOrdenacao(event.target.value)}>
+              <option value="atualizacao">Atualizados recentemente</option>
+              <option value="sla">SLA mais próximo</option>
+            </select>
             {canCreate && <button className="btn btn-primary btn-sm" onClick={() => setNovo(true)}>+ Novo</button>}
           </div>
         </div>
@@ -151,7 +167,7 @@ export default function Protocolos({
           <div className="empty"><div className="empty-icon">📋</div><div className="empty-text">Nenhum protocolo encontrado</div></div>
         ) : (
           <table style={{ opacity: loading ? 0.6 : 1 }}>
-            <thead><tr><th>Número</th><th>Aberto por</th><th>Origem → destino</th><th>Responsável</th><th>Status</th><th>SLA</th><th>Data</th><th></th></tr></thead>
+            <thead><tr><th>Número</th><th>Aberto por</th><th>Origem → destino</th><th>Responsável</th><th>Status</th><th>SLA</th><th>Atualizado</th><th>Data</th><th></th></tr></thead>
             <tbody>
               {data.items.map((p) => (
                 <tr key={p.numero}>
@@ -167,6 +183,7 @@ export default function Protocolos({
                         : fmtDate(p.sla_due_at)
                     )
                   ) : "—"}</td>
+                  <td>{fmtDate(p.atualizado_em)}</td>
                   <td>{fmtDate(p.criado_em)}</td>
                   <td><button className="btn btn-ghost btn-sm" onClick={() => setSel(p)}>Ver</button></td>
                 </tr>
@@ -204,6 +221,7 @@ export default function Protocolos({
 function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSaved }) {
   const toast = useToast();
   const [status, setStatus] = useState(proto.status);
+  const [descricao, setDescricao] = useState(proto.descricao || "");
   const [responsavelId, setResponsavelId] = useState(String(proto.responsavel_user_id ?? ""));
   const [responsaveis, setResponsaveis] = useState([]);
   const [mentionUsers, setMentionUsers] = useState([]);
@@ -313,8 +331,13 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
   async function salvar() {
     const body = {};
     if (status !== proto.status) body.status = status;
+    if (descricao !== proto.descricao) body.descricao = descricao;
     if (responsavelId !== String(proto.responsavel_user_id ?? "")) {
       body.responsavel_user_id = responsavelId ? Number(responsavelId) : null;
+    }
+    if (body.descricao !== undefined && !descricao.trim()) {
+      toast("A descrição do protocolo não pode ficar vazia.", "error");
+      return;
     }
     if (!Object.keys(body).length) return onClose();
     if (body.status === "Cancelado") {
@@ -382,7 +405,7 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
         && row("Próximo setor", deptoLabel(deptosByKey, proto.departamento_proximo_chave))}
       {row("Abertura", fmtDate(proto.criado_em))}
       {row("Atualização", fmtDate(proto.atualizado_em))}
-      {row("Descrição", <span style={{ whiteSpace: "pre-wrap" }}>{proto.descricao}</span>)}
+      {row("Descri\u00e7\u00e3o", canUpdate ? (<textarea aria-label="Descri\u00e7\u00e3o do protocolo" className="ft" maxLength={10000} value={descricao} onChange={(event) => setDescricao(event.target.value)} />) : (<span style={{ whiteSpace: "pre-wrap" }}>{proto.descricao}</span>))}
       {row("Responsável", canUpdate ? (
         <select className="fs" value={responsavelId} onChange={(e) => setResponsavelId(e.target.value)} style={{ width: "auto" }}>
           <option value="">Sem atribuição</option>

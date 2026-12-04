@@ -1,5 +1,5 @@
 import datetime as dt
-from typing import Optional
+from typing import Literal, Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
@@ -87,6 +87,8 @@ def listar(
     departamento: Optional[str] = None,
     status: Optional[Status] = None,
     meus: bool = False,
+    atrasados: bool = False,
+    ordenar: Literal["atualizacao", "sla"] = "atualizacao",
     q: Optional[str] = Query(None, max_length=100, description="Busca na descrição ou número"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -103,6 +105,12 @@ def listar(
         ))
     if status:
         conditions.append(Protocol.status == status)
+    if atrasados:
+        conditions.extend((
+            Protocol.status.notin_(("Resolvido", "Cancelado")),
+            Protocol.sla_due_at.is_not(None),
+            Protocol.sla_due_at < utcnow(),
+        ))
     if q and q.strip():
         termo = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = f"%{termo}%"
@@ -116,10 +124,15 @@ def listar(
     response.headers["X-Total-Count"] = str(
         db.scalar(select(func.count()).select_from(Protocol).where(*conditions))
     )
+    order = (
+        (Protocol.sla_due_at.is_(None), Protocol.sla_due_at.asc(), Protocol.atualizado_em.desc(), Protocol.id.desc())
+        if ordenar == "sla"
+        else (Protocol.atualizado_em.desc(), Protocol.id.desc())
+    )
     statement = (
         select(Protocol)
         .where(*conditions)
-        .order_by(Protocol.criado_em.desc(), Protocol.id.desc())
+        .order_by(*order)
         .offset(offset)
         .limit(limit)
     )

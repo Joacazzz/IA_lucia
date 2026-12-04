@@ -1,4 +1,4 @@
-export default function Notificacoes({ notifs, clear }) {
+export default function Notificacoes({ notifs, clear, onOpenProtocol }) {
   return (
     <div className="card">
       <div className="card-hd">
@@ -10,7 +10,10 @@ export default function Notificacoes({ notifs, clear }) {
           <div className="empty-text">Sem notificações ainda. Crie ou atualize um protocolo para ver as notificações em tempo real.</div></div>
       ) : (
         notifs.map((n) => (
-          <div className="notif-item" key={n.id}>
+          <button type="button" className="notif-item notif-link" key={n.id}
+                  onClick={n.protocolo ? () => onOpenProtocol(n.protocolo) : undefined}
+                  disabled={!n.protocolo}
+                  aria-label={n.protocolo ? `Abrir protocolo ${n.protocolo}: ${n.mensagem}` : undefined}>
             <div className={`notif-icon ${n.tipo === "novo_protocolo" ? "ni-new" : "ni-update"}`}>
               {n.tipo === "novo_protocolo" ? "📋" : "🔄"}
             </div>
@@ -18,7 +21,7 @@ export default function Notificacoes({ notifs, clear }) {
               <div className="notif-msg">{n.mensagem}</div>
               <div className="notif-time">{n.timestamp ? new Date(n.timestamp).toLocaleTimeString("pt-BR") : "agora"}</div>
             </div>
-          </div>
+          </button>
         ))
       )}
     </div>
