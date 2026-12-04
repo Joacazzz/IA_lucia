@@ -29,11 +29,39 @@ export default function Protocolos({
   const [data, setData] = useState({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
-  const [sel, setSel] = useState(null);
+  const [protocolTabs, setProtocolTabs] = useState([]);
+  const [activeProtocolNumber, setActiveProtocolNumber] = useState(null);
   const [novo, setNovo] = useState(false);
   const canCreate = permissions.includes("protocolos.create");
   const canUpdate = permissions.includes("protocolos.update");
   const isAdmin = user?.papel === "admin";
+
+  const openProtocolTab = useCallback((protocol) => {
+    setProtocolTabs((tabs) => (
+      tabs.some((tab) => tab.numero === protocol.numero)
+        ? tabs
+        : [...tabs, protocol]
+    ));
+    setActiveProtocolNumber(protocol.numero);
+  }, []);
+
+  function closeProtocolTab(numero) {
+    const index = protocolTabs.findIndex((tab) => tab.numero === numero);
+    const remaining = protocolTabs.filter((tab) => tab.numero !== numero);
+    setProtocolTabs(remaining);
+    if (activeProtocolNumber === numero) {
+      setActiveProtocolNumber(
+        remaining[Math.min(index, remaining.length - 1)]?.numero ?? null,
+      );
+    }
+  }
+
+  function updateProtocolTab(protocol) {
+    setProtocolTabs((tabs) => tabs.map((tab) => (
+      tab.numero === protocol.numero ? protocol : tab
+    )));
+    onChanged();
+  }
 
   // Mudou filtro → volta para a primeira página.
   useEffect(() => { setPage(0); }, [fDepto, fStatus, fAtrasados, ordenacao, q, meus]);
@@ -63,7 +91,7 @@ export default function Protocolos({
     let active = true;
     api.get(`/protocolos/${encodeURIComponent(focusProtocolNumber)}`)
       .then((protocol) => {
-        if (active) setSel(protocol);
+        if (active) openProtocolTab(protocol);
       })
       .catch((error) => {
         if (active) toast(error.message, "error");
@@ -72,7 +100,7 @@ export default function Protocolos({
         if (active) onProtocolFocused();
       });
     return () => { active = false; };
-  }, [focusProtocolNumber, onProtocolFocused, toast]);
+  }, [focusProtocolNumber, onProtocolFocused, openProtocolTab, toast]);
 
   const pages = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
 
@@ -127,7 +155,55 @@ export default function Protocolos({
 
   return (
     <>
-      <div className="card">
+      <div className="protocol-tab-strip" role="tablist" aria-label="Abas de protocolos">
+        <button
+          className="protocol-tab-button"
+          id="protocol-list-tab"
+          type="button"
+          role="tab"
+          aria-selected={activeProtocolNumber === null}
+          aria-controls="protocol-list-panel"
+          onClick={() => setActiveProtocolNumber(null)}
+        >
+          <span aria-hidden="true">▤</span>
+          Protocolos
+        </button>
+        {protocolTabs.map((protocol) => (
+          <div
+            className={`protocol-tab ${activeProtocolNumber === protocol.numero ? "protocol-tab-active" : ""}`}
+            role="presentation"
+            key={protocol.numero}
+          >
+            <button
+              className="protocol-tab-button"
+              id={`protocol-tab-${protocol.numero}`}
+              type="button"
+              role="tab"
+              aria-selected={activeProtocolNumber === protocol.numero}
+              aria-controls={`protocol-panel-${protocol.numero}`}
+              onClick={() => setActiveProtocolNumber(protocol.numero)}
+            >
+              <span className="mono">{protocol.numero}</span>
+            </button>
+            <button
+              className="protocol-tab-close"
+              type="button"
+              aria-label={`Fechar aba do protocolo ${protocol.numero}`}
+              onClick={() => closeProtocolTab(protocol.numero)}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <div
+        id="protocol-list-panel"
+        className="card protocol-tab-panel"
+        role="tabpanel"
+        aria-labelledby="protocol-list-tab"
+        hidden={activeProtocolNumber !== null}
+      >
         <div className="card-hd">
           <div>
             <div className="card-title">{meus ? "Meus protocolos" : "Protocolos"}</div>
@@ -186,13 +262,12 @@ export default function Protocolos({
                   ) : "—"}</td>
                   <td>{fmtDate(p.atualizado_em)}</td>
                   <td>{fmtDate(p.criado_em)}</td>
-                  <td><button className="btn btn-ghost btn-sm" onClick={() => setSel(p)}>Ver</button></td>
+                  <td><button className="btn btn-ghost btn-sm" onClick={() => openProtocolTab(p)}>Abrir</button></td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-
         {data.total > PAGE_SIZE && (
           <div className="pager">
             <span>Página {page + 1} de {pages}</span>
@@ -204,13 +279,25 @@ export default function Protocolos({
         )}
       </div>
 
-      {sel && (
-        <ModalDetalhe proto={sel} deptosByKey={deptosByKey}
-                      canUpdate={canUpdate && (isAdmin || user?.departamento_chave === sel.departamento_chave)}
-                      canComment={canUpdate}
-                      onClose={() => setSel(null)}
-                      onSaved={() => { setSel(null); onChanged(); }} />
-      )}
+      {protocolTabs.map((protocol) => (
+        <div
+          className="protocol-tab-panel"
+          id={`protocol-panel-${protocol.numero}`}
+          role="tabpanel"
+          aria-labelledby={`protocol-tab-${protocol.numero}`}
+          hidden={activeProtocolNumber !== protocol.numero}
+          key={protocol.numero}
+        >
+          <DetalheProtocolo
+            proto={protocol}
+            deptosByKey={deptosByKey}
+            canUpdate={canUpdate && (isAdmin || user?.departamento_chave === protocol.departamento_chave)}
+            canComment={canUpdate}
+            onClose={() => closeProtocolTab(protocol.numero)}
+            onSaved={updateProtocolTab}
+          />
+        </div>
+      ))}
       {novo && canCreate && (
         <ModalNovo deptos={deptos} user={user} isAdmin={isAdmin} onClose={() => setNovo(false)}
                    onCreated={() => { setNovo(false); onChanged(); }} />
@@ -219,7 +306,7 @@ export default function Protocolos({
   );
 }
 
-function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSaved }) {
+function DetalheProtocolo({ proto, deptosByKey, canUpdate, canComment, onClose, onSaved }) {
   const toast = useToast();
   const [status, setStatus] = useState(proto.status);
   const [descricao, setDescricao] = useState(proto.descricao || "");
@@ -370,7 +457,7 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
       toast("A descrição do protocolo não pode ficar vazia.", "error");
       return;
     }
-    if (!Object.keys(body).length) return onClose();
+    if (!Object.keys(body).length) return;
     if (body.status === "Cancelado") {
       setConfirmarCancelamento(body);
       return;
@@ -382,9 +469,10 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
     setConfirmarCancelamento(false);
     setSaving(true);
     try {
-      await api.patch(`/protocolos/${proto.numero}`, body);
+      const updatedProtocol = await api.patch(`/protocolos/${proto.numero}`, body);
       toast("Protocolo atualizado");
-      onSaved();
+      onSaved(updatedProtocol);
+      setSaving(false);
     } catch (e) {
       toast(e.message, "error");
       setSaving(false);
@@ -403,14 +491,13 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
   };
 
   return (
-    <Modal
-      size="wide"
-      title={<>Protocolo <span className="mono">{proto.numero}</span></>}
-      onClose={onClose}
-      footer={<>
-        <button className="btn btn-ghost btn-sm" onClick={confirmarCancelamento ? () => setConfirmarCancelamento(false) : onClose} disabled={saving}>
-          {confirmarCancelamento ? "Voltar" : "Fechar"}
-        </button>
+    <div className="card protocol-detail-page">
+      <div className="protocol-detail-header">
+        <div className="card-title">Protocolo <span className="mono">{proto.numero}</span></div>
+        <div className="protocol-detail-actions">
+          <button className="btn btn-ghost btn-sm" onClick={confirmarCancelamento ? () => setConfirmarCancelamento(false) : onClose} disabled={saving}>
+            {confirmarCancelamento ? "Voltar" : "Fechar aba"}
+          </button>
         {canUpdate && confirmarCancelamento ? (
           <button className="btn btn-danger btn-sm" onClick={() => persistirAlteracoes(confirmarCancelamento)} disabled={saving}>
             {saving ? "Cancelando..." : "Confirmar cancelamento"}
@@ -422,11 +509,13 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
               ? "Resolver etapa e encaminhar"
               : "Salvar alterações"}
         </button>}
-      </>}
-    >
+        </div>
+      </div>
+      <div className="protocol-detail-content">
       {confirmarCancelamento && <div className="api-banner" role="alert">
         Confirma o cancelamento deste protocolo? O histórico será mantido.
       </div>}
+      <section className="protocol-detail-fields">
       {row("Aberto por", proto.criado_por_nome || "—")}
       {row("Origem", deptoLabel(deptosByKey, proto.departamento_origem_chave))}
       {row("Setor atual", deptoLabel(deptosByKey, proto.departamento_chave))}
@@ -457,6 +546,7 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
           <strong>{deptoLabel(deptosByKey, proto.departamento_proximo_chave)}</strong>.
         </div>
       )}
+      </section>
       <section className="protocol-history" aria-busy={historyLoading}>
         <div className="card-title">Histórico e comentários internos</div>
         {canComment && (
@@ -538,7 +628,8 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
           </div>
         )}
       </section>
-    </Modal>
+      </div>
+    </div>
   );
 }
 
