@@ -8,8 +8,8 @@ const COLORS = ["#bd8741", "#8374ad", "#568a70", "#bd6c68"];
 const ddmm = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
 function chartOptions(theme) {
-  const tick = theme === "dark" ? "#a3b2aa" : "#75877f";
-  const grid = theme === "dark" ? "rgba(186,205,193,0.13)" : "rgba(45,76,63,0.09)";
+  const tick = theme === "dark" ? "#aab4c3" : "#75877f";
+  const grid = theme === "dark" ? "rgba(148,163,184,0.16)" : "rgba(45,76,63,0.09)";
   return {
     doughnut: {
       responsive: true,
