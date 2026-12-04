@@ -5,6 +5,7 @@ import { useToast } from "../components/Toasts";
 import { StatusBadge, STATUSES, deptoLabel, fmtDate, useDebounced } from "../utils";
 
 const PAGE_SIZE = 25;
+const HISTORY_PAGE_SIZE = 20;
 
 export default function Protocolos({
   deptos,
@@ -228,6 +229,10 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
   const [selectedMentions, setSelectedMentions] = useState([]);
   const [mentionQuery, setMentionQuery] = useState(null);
   const [historico, setHistorico] = useState([]);
+  const [historyPage, setHistoryPage] = useState(0);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState("");
   const [comentario, setComentario] = useState("");
   const [historyKey, setHistoryKey] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -242,10 +247,35 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
   }, [canUpdate, proto.departamento_chave, toast]);
 
   useEffect(() => {
-    api.get(`/protocolos/${proto.numero}/historico`)
-      .then(setHistorico)
-      .catch((e) => toast(e.message, "error"));
-  }, [proto.numero, historyKey, toast]);
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      limit: String(HISTORY_PAGE_SIZE + 1),
+      offset: String(historyPage * HISTORY_PAGE_SIZE),
+    });
+    setHistoryLoading(true);
+    setHistoryError("");
+    api.get(
+      `/protocolos/${encodeURIComponent(proto.numero)}/historico?${params}`,
+      { signal: controller.signal },
+    )
+      .then((items) => {
+        setHistorico(items.slice(0, HISTORY_PAGE_SIZE));
+        setHistoryHasMore(items.length > HISTORY_PAGE_SIZE);
+      })
+      .catch((error) => {
+        if (error.name === "AbortError") return;
+        setHistoryError(error.message);
+        toast(error.message, "error");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setHistoryLoading(false);
+      });
+    return () => controller.abort();
+  }, [proto.numero, historyKey, historyPage, toast]);
+
+  useEffect(() => {
+    setHistoryPage(0);
+  }, [proto.numero]);
 
   useEffect(() => {
     if (!canComment) return;
@@ -319,6 +349,7 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
       });
       setComentario("");
       setSelectedMentions([]);
+      setHistoryPage(0);
       setHistoryKey((key) => key + 1);
       toast("Comentário interno adicionado");
     } catch (e) {
@@ -426,7 +457,7 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
           <strong>{deptoLabel(deptosByKey, proto.departamento_proximo_chave)}</strong>.
         </div>
       )}
-      <section className="protocol-history">
+      <section className="protocol-history" aria-busy={historyLoading}>
         <div className="card-title">Histórico e comentários internos</div>
         {canComment && (
           <div className="protocol-comment-form">
@@ -460,10 +491,14 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
             </button>
           </div>
         )}
-        {historico.length === 0 ? (
+        {historyLoading && historico.length === 0 ? (
+          <div className="loading-line">Carregando histórico…</div>
+        ) : historyError && historico.length === 0 ? (
+          <div className="login-err" role="alert">{historyError}</div>
+        ) : historico.length === 0 ? (
           <div className="empty-text">Nenhum registro no histórico.</div>
         ) : (
-          <div className="protocol-history-list">
+          <div className="protocol-history-list" style={{ opacity: historyLoading ? 0.6 : 1 }}>
             {historico.map((item) => (
               <article className="protocol-history-item" key={item.id}>
                 <div className="protocol-history-head">
@@ -479,6 +514,27 @@ function ModalDetalhe({ proto, deptosByKey, canUpdate, canComment, onClose, onSa
                 )}
               </article>
             ))}
+          </div>
+        )}
+        {(historyPage > 0 || historyHasMore) && (
+          <div className="protocol-history-pager">
+            <span>Página {historyPage + 1}</span>
+            <div className="pager-btns">
+              <button
+                className="btn btn-ghost btn-sm"
+                disabled={historyPage === 0 || historyLoading}
+                onClick={() => setHistoryPage((page) => page - 1)}
+              >
+                ← Mais recentes
+              </button>
+              <button
+                className="btn btn-ghost btn-sm"
+                disabled={!historyHasMore || historyLoading}
+                onClick={() => setHistoryPage((page) => page + 1)}
+              >
+                Mais antigos →
+              </button>
+            </div>
           </div>
         )}
       </section>

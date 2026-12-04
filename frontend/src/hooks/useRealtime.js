@@ -35,9 +35,18 @@ export function useRealtime(token, onMessage, onStatus) {
       ws.onmessage = (e) => {
         try { handler.current(JSON.parse(e.data)); } catch { /* ignora lixo */ }
       };
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         clearInterval(ping);
+        if (closed) return;
         status.current?.(false);
+        if (event.code === 4401) {
+          api.get("/auth/me")
+            .then(() => scheduleReconnect())
+            .catch((error) => {
+              if (!closed && error.status !== 401) scheduleReconnect();
+            });
+          return;
+        }
         scheduleReconnect();
       };
     };

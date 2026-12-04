@@ -162,15 +162,26 @@ export default function App() {
   // Contador do menu: 1 linha de resposta, o total vem no header.
   useEffect(() => {
     if (!token || API_CONFIG_ERROR || !can("protocolos.read")) return;
-    api.list("/protocolos?status=Aberto&limit=1").then((r) => setAbertos(r.total)).catch(() => {});
+    const controller = new AbortController();
+    api.list("/protocolos?status=Aberto&limit=1", { signal: controller.signal })
+      .then((r) => setAbertos(r.total))
+      .catch(() => {});
+    return () => controller.abort();
   }, [token, refreshKey, can]);
 
   useEffect(() => {
     refreshMentionCount();
   }, [refreshMentionCount, refreshKey]);
 
-  // Eventos em tempo real: agrupa rajadas num único refresh (500 ms).
-  const timer = useRef();
+  // Coalesce event bursts, but don't postpone refresh indefinitely during a stream.
+  const timer = useRef(null);
+  const scheduleRealtimeRefresh = useCallback(() => {
+    if (timer.current !== null) return;
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      setRefreshKey((key) => key + 1);
+    }, 500);
+  }, []);
   const onEvent = useCallback((ev) => {
     const updated = {
       notifications: [
@@ -184,12 +195,21 @@ export default function App() {
     saveNotificationState(notificationEmail, updated);
     toast(ev.mensagem, ev.tipo === "nova_mencao" ? "success" : "info");
     if (ev.tipo === "nova_mencao") refreshMentionCount();
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setRefreshKey((k) => k + 1), 500);
-  }, [notificationEmail, refreshMentionCount, toast]);
-  useEffect(() => () => clearTimeout(timer.current), []);
+    scheduleRealtimeRefresh();
+  }, [notificationEmail, refreshMentionCount, scheduleRealtimeRefresh, toast]);
+  const onRealtimeStatus = useCallback((connected) => {
+    setOnline(connected);
+    if (connected) scheduleRealtimeRefresh();
+  }, [scheduleRealtimeRefresh]);
+  useEffect(() => () => {
+    if (timer.current !== null) clearTimeout(timer.current);
+  }, []);
 
-  useRealtime(!API_CONFIG_ERROR && can("protocolos.read") ? token : null, onEvent, setOnline);
+  useRealtime(
+    !API_CONFIG_ERROR && can("protocolos.read") ? token : null,
+    onEvent,
+    onRealtimeStatus,
+  );
 
   const go = (p) => {
     setPage(p);

@@ -219,6 +219,7 @@ tr:hover td { background:var(--table-hover); }
 .protocol-comment-form .ft { min-height:150px; font-size:14px; }
 .protocol-comment-form .btn { justify-self:end; }
 .protocol-history-list { display:grid; gap:10px; margin-top:12px; max-height:340px; overflow-y:auto; padding-right:4px; }
+.protocol-history-pager { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:12px; font-size:12px; color:var(--t2); }
 .protocol-history-item { border:1px solid var(--b); border-radius:var(--r); padding:14px; }
 .protocol-history-head { display:flex; justify-content:space-between; gap:12px; font-size:12px; }
 .protocol-history-head span,.protocol-history-meta { color:var(--t3); font-size:11px; }
