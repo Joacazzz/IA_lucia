@@ -260,7 +260,7 @@ def aprovar(
             if sla_val is not None and (not isinstance(sla_val, int) or not (1 <= sla_val <= 8760)):
                 raise HTTPException(400, "Valor de sla_horas inválido na solicitação.")
             departamento.sla_horas = sla_val
-        for campo in ("ramal", "email", "horario", "descricao"):
+        for campo in ("nome", "icone", "ramal", "email", "horario", "descricao", "ativo"):
             if campo in approval.payload:
                 setattr(departamento, campo, approval.payload[campo])
         ws_events.append({

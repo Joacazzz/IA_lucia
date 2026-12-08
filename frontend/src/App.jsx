@@ -358,10 +358,8 @@ export default function App() {
             <div className="topbar-sub">Solicitações internas entre setores</div>
           </div>
           <div className="topbar-actions">
+            <TopbarClock />
             <ThemeToggle theme={theme} onToggle={toggleTheme} />
-            <div className="topbar-date">
-              {new Date().toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short", year: "numeric" })}
-            </div>
           </div>
         </div>
 
@@ -428,6 +426,35 @@ export default function App() {
         </div>
       </div>
       {senhaModalAberto && <TrocarSenhaModal onClose={() => setSenhaModalAberto(false)} onChanged={logout} />}
+    </div>
+  );
+}
+
+function TopbarClock() {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const hora = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const data = now.toLocaleDateString("pt-BR", {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+
+  return (
+    <div className="clock-pill" aria-label={`Data e hora atual: ${data}, ${hora}`}>
+      <svg className="clock-pill-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <polyline points="12 7 12 12 15.5 14" />
+      </svg>
+      <span className="clock-pill-time">{hora}</span>
+      <span className="clock-pill-sep" aria-hidden="true" />
+      <span className="clock-pill-date">{data}</span>
     </div>
   );
 }

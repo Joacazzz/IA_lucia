@@ -5,15 +5,13 @@ import { useToast } from "../components/Toasts";
 
 const EMPTY_FORM = { chave: "", nome: "", descricao: "", permissoes: [] };
 
-const ROLE_VISUALS = {
-  master: { tone: "violet", icon: "👑" },
-  admin: { tone: "sky", icon: "🛡️" },
-  operator: { tone: "emerald", icon: "⚡" },
-  atendente: { tone: "teal", icon: "🎧" },
-  user: { tone: "amber", icon: "👤" },
+const ROLE_ICONS = {
+  master: "👑",
+  admin: "🛡️",
+  operator: "⚡",
+  atendente: "🎧",
+  user: "👤",
 };
-
-const FALLBACK_TONES = ["coral", "teal", "violet", "sky", "amber", "emerald"];
 
 export default function Roles({ canCreate = true }) {
   const toast = useToast();
@@ -101,29 +99,27 @@ export default function Roles({ canCreate = true }) {
   const totalPerms = Math.max(1, permissions.length);
 
   return (
-    <div className="dash-organic">
-      <section className="dash-hero page-hero-roles">
-        <div className="dash-hero-copy">
-          <span className="dash-hero-eyebrow">Governança & RBAC</span>
-          <h2>Roles e matriz de permissões</h2>
-          <p>
-            Controle claro dos níveis de acesso da operação, escopos de memória e auditoria.
-          </p>
+    <div style={{ display: "grid", gap: 16 }}>
+      <section className="card section-head-card">
+        <div>
+          <div className="section-head-title">Roles e permissões</div>
+          <div className="card-sub">
+            {roles.length} papel(is) ativo(s) · {permissions.length} permissões disponíveis
+          </div>
         </div>
-        <div className="dash-hero-pills">
-          <div className="dash-hero-pill">
-            <span className="dash-hero-pill-val">{roles.length}</span>
-            <span className="dash-hero-pill-lbl">Roles ativas</span>
-          </div>
-          <div className="dash-hero-pill">
-            <span className="dash-hero-pill-val">{permissions.length}</span>
-            <span className="dash-hero-pill-lbl">Permissões</span>
-          </div>
+        <div className="filters">
+          <input
+            className="input"
+            style={{ width: 250 }}
+            type="search"
+            placeholder="Buscar role ou permissão…"
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+          />
           {canCreate && (
             <button
               type="button"
-              className="btn btn-primary"
-              style={{ alignSelf: "center", borderRadius: 14, padding: "10px 18px" }}
+              className="btn btn-primary btn-sm"
               onClick={() => { setForm(EMPTY_FORM); setRecursoFiltro(""); setCreating(true); }}
             >
               + Nova role
@@ -132,42 +128,29 @@ export default function Roles({ canCreate = true }) {
         </div>
       </section>
 
-      <div className="card dash-card" style={{ padding: "12px 18px", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        <input
-          className="input protocol-search"
-          type="search"
-          placeholder="Buscar role por nome, chave ou código de permissão…"
-          value={busca}
-          onChange={(e) => setBusca(e.target.value)}
-        />
-        <span className="card-sub">{orderedRoles.length} de {roles.length} papel(is)</span>
-      </div>
-
       {orderedRoles.length === 0 ? (
-        <div className="card dash-card">
+        <div className="card">
           <div className="empty"><div className="empty-text">Nenhuma role encontrada</div></div>
         </div>
       ) : (
         <div className="deptos-organic-grid">
-          {orderedRoles.map((role, idx) => {
-            const visual = ROLE_VISUALS[role.chave] || {
-              tone: FALLBACK_TONES[idx % FALLBACK_TONES.length],
-              icon: "🔐",
-            };
+          {orderedRoles.map((role) => {
             const permList = role.permissoes || [];
             const coverage = Math.round((permList.length / totalPerms) * 100);
             const isExpanded = Boolean(expanded[role.chave]);
             const shownPerms = isExpanded ? permList : permList.slice(0, 6);
 
             return (
-              <article className={`organic-card organic-tone-${visual.tone}`} key={role.chave}>
+              <article className="entity-card" key={role.chave}>
                 <div className="organic-card-top">
-                  <span className="organic-icon-pill" aria-hidden="true">{visual.icon}</span>
+                  <span className="entity-icon-pill" aria-hidden="true">
+                    {ROLE_ICONS[role.chave] || "🔐"}
+                  </span>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="organic-card-title">{role.nome}</div>
                     <code className="organic-card-code">{role.chave}</code>
                   </div>
-                  <span className={`badge ${role.sistema ? "b-pur" : "b-acc"}`}>
+                  <span className={`badge ${role.sistema ? "b-gray" : "b-acc"}`}>
                     <span className="bd" />
                     {role.sistema ? "Sistema" : "Custom"}
                   </span>
@@ -178,10 +161,13 @@ export default function Roles({ canCreate = true }) {
                 <div>
                   <div className="sla-health-foot" style={{ marginBottom: 6 }}>
                     <span><strong>{permList.length}</strong> de {permissions.length} permissões</span>
-                    <strong>{coverage}%</strong>
+                    <span>{coverage}%</span>
                   </div>
                   <div className="sla-health-bar-track">
-                    <div className={`sla-health-bar-fill organic-fill-${visual.tone}`} style={{ width: `${Math.max(permList.length > 0 ? 6 : 0, coverage)}%` }} />
+                    <div
+                      className="sla-health-bar-fill"
+                      style={{ width: `${Math.max(permList.length > 0 ? 6 : 0, coverage)}%`, background: "var(--acc)" }}
+                    />
                   </div>
                 </div>
 

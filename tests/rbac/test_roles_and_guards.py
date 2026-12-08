@@ -381,3 +381,50 @@ def test_somente_master_edita_dados_cadastrais_do_departamento(client, auth):
     assert body["horario"] == "Seg-Sex 07h30-19h00"
     assert body["descricao"] == "Atendimento técnico atualizado."
     assert body["sla_horas"] is None
+
+    # ADMIN não pode criar novo departamento -> 403
+    assert client.post(
+        "/departamentos",
+        headers=admin_headers,
+        json={"chave": "logistica-teste", "nome": "Logística"},
+    ).status_code == 403
+
+    # MASTER cria departamento dinamicamente sem hardcode, desativa e reativa
+    novo_depto = client.post(
+        "/departamentos",
+        headers=auth,
+        json={
+            "chave": "logistica-teste",
+            "nome": "Logística e Frota",
+            "icone": "🚚",
+            "ramal": "1099",
+            "email": "logistica@empresa.com.br",
+            "horario": "Seg-Sex 07h-17h",
+            "sla_horas": 12,
+        },
+    )
+    assert novo_depto.status_code == 201, novo_depto.text
+    assert novo_depto.json()["nome"] == "Logística e Frota"
+
+    # MASTER desativa (some da listagem padrão, aparece em incluir_inativos=true)
+    assert client.patch(
+        "/departamentos/logistica-teste",
+        headers=auth,
+        json={"ativo": False},
+    ).status_code == 200
+    ativos = {d["chave"] for d in client.get("/departamentos", headers=auth).json()}
+    todos = {d["chave"] for d in client.get("/departamentos?incluir_inativos=true", headers=auth).json()}
+    assert "logistica-teste" not in ativos
+    assert "logistica-teste" in todos
+
+    # MASTER pode renomear e reativar (deixamos inativo no fim para não alterar contagem do seed)
+    assert client.patch(
+        "/departamentos/logistica-teste",
+        headers=auth,
+        json={"nome": "Logística Integrada", "ativo": True},
+    ).json()["nome"] == "Logística Integrada"
+    assert client.patch(
+        "/departamentos/logistica-teste",
+        headers=auth,
+        json={"ativo": False},
+    ).status_code == 200
