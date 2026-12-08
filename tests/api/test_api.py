@@ -39,7 +39,7 @@ def test_login_e_rotas_protegidas(client, auth):
     assert client.get("/protocolos").status_code == 401
     assert client.get("/protocolos", headers={"Authorization": "Bearer lixo"}).status_code == 401
     assert client.post("/auth/login", json={"email": "admin@lucia.com", "password": "errada"}).status_code == 401
-    assert client.get("/auth/me", headers=auth).json()["papel"] == "admin"
+    assert client.get("/auth/me", headers=auth).json()["papel"] == "master"
 
 
 def test_login_normaliza_email(client):
@@ -571,7 +571,7 @@ def test_admin_edita_desativa_e_redefine_senha_de_usuarios(client, auth):
         f"/usuarios/{admin_id}",
         headers=auth,
         json={"ativo": False},
-    ).status_code == 400
+    ).status_code == 409
     assert client.get("/atendentes", headers=auth).status_code == 404
 
 

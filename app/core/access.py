@@ -1,13 +1,21 @@
 from sqlalchemy import or_
 
 from ..db.models import Protocol
+from .rbac import has_queue_access, is_admin_or_master
 
 
 def protocol_filter(user: dict):
     tenant = user.get("tenant_key") or "default"
     base = [Protocol.tenant_key == tenant]
-    if user.get("papel") == "admin":
+    if is_admin_or_master(user):
         return base
+    # Trava 3 (Row-Level): USER vê estritamente os protocolos criados por ele.
+    if user.get("papel") == "user" or (
+        not has_queue_access(user)
+        and "protocolos.update" not in set(user.get("permissoes") or [])
+    ):
+        return [*base, Protocol.criado_por_user_id == user["id"]]
+    # OPERATOR (e atendente legado) acessa a fila operacional do setor + próprios protocolos.
     department = user.get("departamento_chave")
     conditions = [Protocol.criado_por_user_id == user["id"]]
     if department:

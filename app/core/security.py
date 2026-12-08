@@ -129,7 +129,19 @@ def require_permission(permission: str):
     return verificar
 
 
+def require_any_permission(*permissions: str):
+    required = set(permissions)
+
+    def verificar(user: dict = Depends(get_current_user)) -> dict:
+        if not (required & set(user.get("permissoes", []))):
+            raise HTTPException(403, "Você não possui permissão para esta ação.")
+        return user
+
+    return verificar
+
+
 def require_admin(user: dict = Depends(get_current_user)) -> dict:
-    if "usuarios.create" not in user.get("permissoes", []):
+    perms = set(user.get("permissoes", []))
+    if not ({"usuarios.create", "users:manage_ops", "users:manage_all"} & perms):
         raise HTTPException(403, "Você não possui permissão para esta ação.")
     return user

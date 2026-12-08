@@ -259,6 +259,15 @@ class LongTermMemory(Base):
     conteudo: Mapped[str] = mapped_column(Text)
     metadata_json: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
     embedding: Mapped[list[float]] = mapped_column(JSON, default=list)
+    aprovada: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False, index=True
+    )
+    aprovada_por_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    aprovada_por_role: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    aprovada_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
     atualizado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)

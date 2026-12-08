@@ -8,7 +8,8 @@ from sqlalchemy import case, func, or_, select
 
 from ...core.access import protocol_departments, protocol_filter
 from ...core.config import settings
-from ...core.security import require_permission
+from ...core.rbac import is_admin_or_master
+from ...core.security import require_any_permission, require_permission
 from ...core.workflow import (
     INTENT_RULES,
     STATUS_TO_WORKFLOW_STATE,
@@ -93,7 +94,7 @@ def _usuarios_mencionaveis(db, protocolo: Protocol) -> list[User]:
         .where(
             User.ativo.is_(True),
             or_(
-                User.papel == "admin",
+                User.papel.in_(("admin", "master")),
                 User.id == protocolo.criado_por_user_id,
                 User.departamento_chave.in_(departamentos),
             ),
@@ -118,7 +119,7 @@ def listar(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.read")),
+    _user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
 ):
     conditions = []
     if arquivados == "ativos":
@@ -163,7 +164,7 @@ def listar(
         else (Protocol.atualizado_em.desc(), Protocol.id.desc())
     )
     user_dept = _user.get("departamento_chave")
-    if priorizar_meu_setor and _user.get("papel") == "admin" and user_dept:
+    if priorizar_meu_setor and is_admin_or_master(_user) and user_dept:
         dept_priority = case(
             (
                 or_(
@@ -192,7 +193,7 @@ def listar(
 def usuarios_mencionaveis(
     numero: str,
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.read")),
+    _user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
 ):
     protocolo = db.scalar(
         select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
@@ -206,9 +207,9 @@ def usuarios_mencionaveis(
 def responsaveis_disponiveis(
     departamento: str,
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.update")),
+    _user: dict = Depends(require_any_permission("protocolos.update", "protocol:queue")),
 ):
-    if _user.get("papel") != "admin" and (
+    if not is_admin_or_master(_user) and (
         not _user.get("departamento_chave")
         or departamento != _user["departamento_chave"]
     ):
@@ -227,7 +228,7 @@ def responsaveis_disponiveis(
 def buscar(
     numero: str,
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.read")),
+    _user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
 ):
     p = db.scalar(
         select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
@@ -242,12 +243,16 @@ def criar(
     body: ProtoCreate,
     background: BackgroundTasks,
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.create")),
+    _user: dict = Depends(require_any_permission("protocolos.create", "protocol:own")),
 ):
-    if _user.get("papel") == "admin":
+    if is_admin_or_master(_user):
         origem = body.departamento_origem_chave
         if not origem:
             raise HTTPException(400, "Selecione o departamento de origem.")
+    elif _user.get("papel") == "user":
+        origem = _user.get("departamento_chave") or body.departamento_origem_chave or "ouvidoria"
+        if origem == body.departamento_chave:
+            origem = "suporte" if body.departamento_chave != "suporte" else "ouvidoria"
     else:
         origem = _user.get("departamento_chave")
         if not origem:
@@ -341,7 +346,7 @@ def atualizar(
     body: ProtoUpdate,
     background: BackgroundTasks,
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.update")),
+    _user: dict = Depends(require_any_permission("protocolos.update", "protocol:queue")),
 ):
     p = db.scalar(
         select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
@@ -349,7 +354,7 @@ def atualizar(
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
     if (
-        _user.get("papel") != "admin"
+        not is_admin_or_master(_user)
         and p.departamento_chave != _user.get("departamento_chave")
     ):
         raise HTTPException(403, "Somente o departamento de destino pode atualizar o protocolo.")
@@ -600,7 +605,7 @@ def transicionar_estado(
     body: ProtocoloTransicaoIn,
     background: BackgroundTasks,
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.update")),
+    _user: dict = Depends(require_any_permission("protocolos.update", "protocol:queue")),
 ):
     p = db.scalar(
         select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
@@ -608,7 +613,7 @@ def transicionar_estado(
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
     if (
-        _user.get("papel") != "admin"
+        not is_admin_or_master(_user)
         and p.departamento_chave != _user.get("departamento_chave")
     ):
         raise HTTPException(403, "Somente o departamento de destino pode transicionar o protocolo.")
@@ -650,7 +655,7 @@ def executar_por_intencao(
     body: ProtocoloIntencaoIn,
     background: BackgroundTasks,
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.update")),
+    _user: dict = Depends(require_any_permission("protocolos.update", "protocol:queue")),
 ):
     p = db.scalar(
         select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
@@ -658,7 +663,7 @@ def executar_por_intencao(
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
     if (
-        _user.get("papel") != "admin"
+        not is_admin_or_master(_user)
         and p.departamento_chave != _user.get("departamento_chave")
     ):
         raise HTTPException(403, "Somente o departamento de destino pode executar ações neste protocolo.")
@@ -763,7 +768,7 @@ def arquivar_protocolo(
     numero: str,
     background: BackgroundTasks,
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.update")),
+    _user: dict = Depends(require_any_permission("protocolos.update", "protocol:queue")),
 ):
     p = db.scalar(
         select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
@@ -771,7 +776,7 @@ def arquivar_protocolo(
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
     if (
-        _user.get("papel") != "admin"
+        not is_admin_or_master(_user)
         and p.departamento_chave != _user.get("departamento_chave")
     ):
         raise HTTPException(403, "Somente o departamento de destino ou administrador pode arquivar.")
@@ -805,7 +810,7 @@ def desarquivar_protocolo(
     numero: str,
     background: BackgroundTasks,
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.update")),
+    _user: dict = Depends(require_any_permission("protocolos.update", "protocol:queue")),
 ):
     p = db.scalar(
         select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
@@ -813,7 +818,7 @@ def desarquivar_protocolo(
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
     if (
-        _user.get("papel") != "admin"
+        not is_admin_or_master(_user)
         and p.departamento_chave != _user.get("departamento_chave")
     ):
         raise HTTPException(403, "Somente o departamento de destino ou administrador pode desarquivar.")
@@ -846,7 +851,7 @@ def historico(
     limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.read")),
+    _user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
 ):
     p = db.scalar(
         select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
@@ -872,7 +877,7 @@ def comentar(
     body: ProtocoloComentarioIn,
     background: BackgroundTasks,
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("protocolos.update")),
+    _user: dict = Depends(require_any_permission("protocolos.update", "protocol:queue")),
 ):
     p = db.scalar(
         select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))

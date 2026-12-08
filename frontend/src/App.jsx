@@ -100,6 +100,10 @@ export default function App() {
     (permission) => user?.permissoes?.includes(permission) ?? false,
     [user?.permissoes],
   );
+  const canAny = useCallback(
+    (...permissions) => permissions.some((permission) => can(permission)),
+    [can],
+  );
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
@@ -253,16 +257,16 @@ export default function App() {
   const canManageRoles = can("roles.read")
     && ["ti", "dev"].includes(user?.departamento_chave);
   const nav = [
-    { id: "dashboard", icon: "◈", label: "Dashboard", permission: "dashboard.read", group: "Operação" },
-    { id: "protocolos", icon: "📋", label: "Protocolos", permission: "protocolos.read", badge: abertos || null, group: "Operação" },
-    { id: "aprovacoes", icon: "✓", label: "Aprovações", permission: "aprovacoes.read", notif: pendingApprovals || null, group: "Operação" },
-    { id: "mencoes", icon: "@", label: "Menções", permission: "protocolos.read", notif: unreadMentions || null, group: "Operação" },
-    { id: "notificacoes", icon: "🔔", label: "Notificações", permission: "protocolos.read", notif: unread || null, group: "Operação" },
-    { id: "memoria", icon: "🧠", label: "Memória", permission: "memoria.read", group: "Gestão" },
-    { id: "departamentos", icon: "🏢", label: "Departamentos", permission: "departamentos.read", group: "Gestão" },
-    { id: "usuarios", icon: "👥", label: "Usuários", permission: "usuarios.read", group: "Gestão" },
-    { id: "roles", icon: "🔐", label: "Roles", permission: "roles.read", sector: true, group: "Gestão" },
-  ].filter((item) => (!item.permission || can(item.permission))
+    { id: "dashboard", icon: "◈", label: "Dashboard", permissions: ["metrics:read", "dashboard.read"], group: "Operação" },
+    { id: "protocolos", icon: "📋", label: "Protocolos", permissions: ["protocol:own", "protocol:queue", "protocolos.read"], badge: abertos || null, group: "Operação" },
+    { id: "aprovacoes", icon: "✓", label: "Aprovações", permissions: ["protocol:approve", "aprovacoes.read"], notif: pendingApprovals || null, group: "Operação" },
+    { id: "mencoes", icon: "@", label: "Menções", permissions: ["protocolos.read", "protocol:own"], notif: unreadMentions || null, group: "Operação" },
+    { id: "notificacoes", icon: "🔔", label: "Notificações", permissions: ["protocolos.read", "protocol:own"], notif: unread || null, group: "Operação" },
+    { id: "memoria", icon: "🧠", label: "Memória", permissions: ["memory:individual", "memory:global_manage", "memory:audit", "memoria.read"], group: "Gestão" },
+    { id: "departamentos", icon: "🏢", label: "Departamentos", permissions: ["departamentos.read"], group: "Gestão" },
+    { id: "usuarios", icon: "👥", label: "Usuários", permissions: ["users:manage_ops", "users:manage_all", "usuarios.read"], group: "Gestão" },
+    { id: "roles", icon: "🔐", label: "Roles", permissions: ["roles.read"], sector: true, group: "Gestão" },
+  ].filter((item) => (!item.permissions || canAny(...item.permissions))
     && (!item.sector || canManageRoles));
 
   useEffect(() => {
@@ -351,33 +355,35 @@ export default function App() {
 
         <div className="content">
           <Suspense fallback={<div className="loading-line">Carregando…</div>}>
-            {page === "dashboard" && can("dashboard.read") && <Dashboard deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} theme={theme} />}
+            {page === "dashboard" && canAny("metrics:read", "dashboard.read") && <Dashboard deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} theme={theme} />}
           </Suspense>
-            {page === "protocolos" && can("protocolos.read") && <Protocolos deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} onChanged={bump} permissions={user?.permissoes || []} user={user} focusProtocolNumber={focusProtocolNumber} onProtocolFocused={clearFocusProtocol} />}
-            {page === "aprovacoes" && can("aprovacoes.read") && (
+            {page === "protocolos" && canAny("protocol:own", "protocol:queue", "protocolos.read") && <Protocolos deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} onChanged={bump} permissions={user?.permissoes || []} user={user} focusProtocolNumber={focusProtocolNumber} onProtocolFocused={clearFocusProtocol} />}
+            {page === "aprovacoes" && canAny("protocol:approve", "aprovacoes.read") && (
               <Aprovacoes
-                canDecide={can("aprovacoes.decide")}
+                canDecide={canAny("protocol:approve", "aprovacoes.decide")}
                 canScanSla={can("departamentos.update")}
                 refreshKey={refreshKey}
                 onChanged={bump}
                 onOpenProtocol={openMentionedProtocol}
               />
             )}
-            {page === "memoria" && can("memoria.read") && (
+            {page === "memoria" && canAny("memory:individual", "memory:global_manage", "memory:audit", "memoria.read") && (
               <Memoria
                 deptos={deptos}
                 user={user}
-                canWrite={can("memoria.write")}
+                canWrite={canAny("memory:individual", "memory:global_manage", "memoria.write")}
+                canGlobalManage={can("memory:global_manage")}
+                canAudit={can("memory:audit")}
                 refreshKey={refreshKey}
                 onOpenProtocol={openMentionedProtocol}
               />
             )}
             {page === "departamentos" && can("departamentos.read") && <Departamentos deptos={deptos} canUpdate={can("departamentos.update")} onUpdated={reloadDeptos} />}
             {page === "roles" && canManageRoles && <Roles />}
-            {page === "usuarios" && can("usuarios.read") && (
+            {page === "usuarios" && canAny("users:manage_ops", "users:manage_all", "usuarios.read") && (
               <Usuarios
                 deptos={deptos}
-                canUpdate={can("usuarios.update")}
+                canUpdate={canAny("users:manage_ops", "users:manage_all", "usuarios.update")}
                 user={user}
                 onLogout={logout}
                 onUserUpdated={(updated) => {

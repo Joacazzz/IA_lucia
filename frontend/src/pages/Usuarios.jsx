@@ -8,9 +8,12 @@ const EMPTY_FORM = {
   nome: "",
   email: "",
   senha: "",
-  papel: "atendente",
+  papel: "user",
   departamento_chave: "",
 };
+
+const ADMIN_MANAGEABLE = new Set(["user", "operator", "atendente"]);
+const ELEVATED_ROLES = new Set(["admin", "master"]);
 
 export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpdated }) {
   const toast = useToast();
@@ -25,6 +28,12 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
   const [saving, setSaving] = useState(false);
   const [busca, setBusca] = useState("");
   const [confirmingDeactivation, setConfirmingDeactivation] = useState(null);
+
+  const isMaster = user?.papel === "master" && user?.permissoes?.includes("users:manage_all");
+  const assignableRoles = isMaster
+    ? roles
+    : roles.filter((role) => ADMIN_MANAGEABLE.has(role.chave));
+  const canTouchAccount = (account) => isMaster || !ELEVATED_ROLES.has(account.papel);
 
   useEffect(() => {
     Promise.all([api.get("/usuarios"), api.get("/roles")])
@@ -197,7 +206,7 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
                   {account.papel_nome || account.papel}
                   {account.departamento_chave ? ` · ${account.departamento_chave}` : " · Sem setor"}
                 </div>
-                {canUpdate && (
+                {canUpdate && canTouchAccount(account) ? (
                   <div className="filters" style={{ marginTop: 10 }}>
                     <button className="btn btn-ghost btn-sm" onClick={() => startEditing(account)}>Editar</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => {
@@ -213,6 +222,10 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
                         {account.ativo ? "Desativar" : "Reativar"}
                       </button>
                     )}
+                  </div>
+                ) : canUpdate && (
+                  <div className="card-sub" style={{ marginTop: 8 }}>
+                    Conta protegida · gerenciamento exclusivo de MASTER
                   </div>
                 )}
               </article>
@@ -245,8 +258,11 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
           <div className="fg">
             <label className="fl" htmlFor="user-role">Role *</label>
             <select id="user-role" className="fs" required value={form.papel} onChange={setField("papel")}>
-              {roles.map((role) => <option key={role.chave} value={role.chave}>{role.nome}</option>)}
+              {assignableRoles.map((role) => <option key={role.chave} value={role.chave}>{role.nome}</option>)}
             </select>
+            {!isMaster && (
+              <div className="form-hint">Como ADMIN, você pode criar contas USER e OPERATOR.</div>
+            )}
           </div>
           <div className="fg">
             <label className="fl" htmlFor="user-sector">Setor</label>
@@ -309,10 +325,10 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
               <label className="fl" htmlFor="edit-user-role">Role *</label>
               <select id="edit-user-role" className="fs" required value={editForm.papel}
                       onChange={(event) => setEditForm((current) => ({ ...current, papel: event.target.value }))}>
-                {!roles.some((role) => role.chave === editForm.papel) && (
-                  <option value={editForm.papel}>{editing.papel_nome || editForm.papel} (inativa)</option>
+                {!assignableRoles.some((role) => role.chave === editForm.papel) && (
+                  <option value={editForm.papel}>{editing.papel_nome || editForm.papel}</option>
                 )}
-                {roles.map((role) => <option key={role.chave} value={role.chave}>{role.nome}</option>)}
+                {assignableRoles.map((role) => <option key={role.chave} value={role.chave}>{role.nome}</option>)}
               </select>
             </div>
             <div className="fg">

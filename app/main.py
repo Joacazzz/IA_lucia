@@ -20,12 +20,13 @@ from .api.routers import (
     usuarios,
 )
 from .core.config import settings
+from .core.rbac import is_admin_or_master
 from .core.security import consume_ws_ticket, resolve_user
 from .db import database
 from .db.database import get_db
 from .db.models import User
 from .db.seed import init_db
-from .services.memory import short_term_memory, validate_scope_access
+from .services.memory import MemoryService, short_term_memory, validate_scope_access
 from .services.realtime import manager
 from .services.sla_worker import run_sla_worker_loop
 
@@ -65,6 +66,7 @@ app.add_middleware(
 for r in (auth, departamentos, protocolos, usuarios, dashboard, roles, notificacoes, aprovacoes, memoria):
     app.include_router(r.router)
 app.include_router(aprovacoes.workflows_router)
+app.include_router(memoria.admin_router)
 
 
 @app.get("/", tags=["Sistema"])
@@ -96,20 +98,37 @@ async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
         return
     await manager.connect(
         ws,
-        is_admin=resolved_user.get("papel") == "admin",
+        is_admin=is_admin_or_master(resolved_user),
         departamento_chave=resolved_user.get("departamento_chave"),
         user_id=resolved_user["id"],
         tenant_key=resolved_user.get("tenant_key") or "default",
     )
     try:
         while True:
-            raw_msg = await ws.receive_text()  # mantém a conexão; suporta "ping" e contexto efêmero
+            raw_msg = await ws.receive_text()  # mantém a conexão; suporta "ping", "chat" e contexto efêmero
             if raw_msg.startswith("{"):
                 try:
                     data = json.loads(raw_msg)
                 except json.JSONDecodeError:
                     continue
-                if data.get("tipo") == "contexto_curto" and data.get("conteudo"):
+                if data.get("tipo") == "chat" and data.get("mensagem"):
+                    scope_type = data.get("scope_type") or "usuario"
+                    scope_id = data.get("scope_id")
+                    with database.SessionLocal() as ws_db:
+                        try:
+                            sanitized_resp, _ = MemoryService.run_chat_turn(
+                                ws_db,
+                                resolved_user,
+                                mensagem=str(data["mensagem"])[:4000],
+                                scope_type=scope_type,
+                                scope_id=scope_id,
+                                canal="websocket",
+                            )
+                        except HTTPException as exc:
+                            await ws.send_json({"tipo": "erro", "mensagem": exc.detail})
+                            continue
+                    await ws.send_json(sanitized_resp)
+                elif data.get("tipo") == "contexto_curto" and data.get("conteudo"):
                     scope_type = data.get("scope_type") or "usuario"
                     scope_id = data.get("scope_id")
                     with database.SessionLocal() as ws_db:

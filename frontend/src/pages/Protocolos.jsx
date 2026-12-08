@@ -69,9 +69,9 @@ export default function Protocolos({
   const [activeProtocolNumber, setActiveProtocolNumber] = useState(null);
   const [novo, setNovo] = useState(false);
 
-  const canCreate = permissions.includes("protocolos.create");
-  const canUpdate = permissions.includes("protocolos.update");
-  const isAdmin = user?.papel === "admin";
+  const canCreate = permissions.includes("protocolos.create") || permissions.includes("protocol:own");
+  const canUpdate = permissions.includes("protocolos.update") || permissions.includes("protocol:queue");
+  const isAdmin = ["admin", "master"].includes(user?.papel);
   const adminDept = isAdmin ? user?.departamento_chave : null;
 
   const openProtocolTab = useCallback((protocol) => {
@@ -1299,14 +1299,16 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
   const [err, setErr] = useState("");
   const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
 
+  const isOwnUserWithoutSector = user?.papel === "user" && !user?.departamento_chave;
+
   async function salvar() {
-    if (!f.departamento_origem_chave || !f.departamento_chave || !f.descricao.trim()) {
-      return setErr("Selecione os departamentos de origem e destino e informe a descrição.");
+    if ((!isOwnUserWithoutSector && !f.departamento_origem_chave) || !f.departamento_chave || !f.descricao.trim()) {
+      return setErr("Selecione os departamentos necessários e informe a descrição.");
     }
     if (
-      f.departamento_origem_chave === f.departamento_chave
-      || f.departamento_proximo_chave === f.departamento_origem_chave
-      || f.departamento_proximo_chave === f.departamento_chave
+      (f.departamento_origem_chave && f.departamento_origem_chave === f.departamento_chave)
+      || (f.departamento_proximo_chave && f.departamento_proximo_chave === f.departamento_origem_chave)
+      || (f.departamento_proximo_chave && f.departamento_proximo_chave === f.departamento_chave)
     ) {
       return setErr("Origem, destino e próximo setor devem ser diferentes.");
     }
@@ -1314,7 +1316,8 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
     setErr("");
     try {
       const payload = { ...f };
-      if (!isAdmin) delete payload.departamento_origem_chave;
+      if (!isAdmin && !isOwnUserWithoutSector) delete payload.departamento_origem_chave;
+      if (!payload.departamento_origem_chave) delete payload.departamento_origem_chave;
       const p = await api.post("/protocolos", payload);
       toast(`Protocolo ${p.numero} criado`);
       onCreated();
