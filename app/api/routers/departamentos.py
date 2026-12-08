@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from ...core.config import settings
+from ...core.rbac import is_master
 from ...core.security import require_permission
 from ...core.workflow import create_approval_request
 from ...db.database import get_db
@@ -11,6 +12,7 @@ from ...schemas import AprovacaoOut, DepartamentoOut, DepartamentoUpdate
 from ...services.realtime import manager
 
 router = APIRouter(prefix="/departamentos", tags=["Departamentos"])
+_MASTER_ONLY_FIELDS = frozenset({"ramal", "email", "horario", "descricao"})
 
 
 @router.get("", response_model=list[DepartamentoOut])
@@ -50,6 +52,12 @@ def atualizar(
     campos = body.model_dump(exclude_unset=True)
     solicitar_aprovacao = campos.pop("solicitar_aprovacao", False)
     motivo = campos.pop("motivo", None)
+
+    if (_MASTER_ONLY_FIELDS & campos.keys()) and not is_master(_user):
+        raise HTTPException(
+            403,
+            "Somente usuários MASTER podem editar ramal, e-mail, horário ou descrição do departamento.",
+        )
 
     if campos and (solicitar_aprovacao or settings.REQUIRE_APPROVAL_FOR_CONFIG_CHANGES):
         approval, ws_event = create_approval_request(

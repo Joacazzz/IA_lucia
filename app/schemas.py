@@ -311,8 +311,23 @@ class DepartamentoOut(ORM):
 
 class DepartamentoUpdate(BaseModel):
     sla_horas: Optional[int] = Field(default=None, ge=1, le=8760)
+    ramal: Optional[str] = Field(default=None, max_length=40)
+    email: Optional[EmailStr] = None
+    horario: Optional[str] = Field(default=None, max_length=200)
+    descricao: Optional[str] = Field(default=None, max_length=1000)
     solicitar_aprovacao: bool = False
     motivo: Optional[str] = Field(default=None, max_length=500)
+
+    @field_validator("ramal", "horario", "descricao", mode="before")
+    @classmethod
+    def clean_department_text(cls, value):
+        return _strip_optional(value)
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def clean_department_email(cls, value):
+        cleaned = _strip_optional(value)
+        return _normalize_email(cleaned) if cleaned is not None else None
 
 
 # ── Protocolos ──

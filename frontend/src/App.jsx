@@ -390,8 +390,15 @@ export default function App() {
                 onOpenProtocol={openMentionedProtocol}
               />
             )}
-            {page === "departamentos" && can("departamentos.read") && <Departamentos deptos={deptos} canUpdate={can("departamentos.update")} onUpdated={reloadDeptos} />}
-            {page === "roles" && canManageRoles && <Roles />}
+            {page === "departamentos" && can("departamentos.read") && (
+              <Departamentos
+                deptos={deptos}
+                canUpdate={can("departamentos.update")}
+                isMaster={user?.papel === "master"}
+                onUpdated={reloadDeptos}
+              />
+            )}
+            {page === "roles" && canManageRoles && <Roles canCreate={can("roles.create")} />}
             {page === "usuarios" && canAny("users:manage_ops", "users:manage_all", "usuarios.read") && (
               <Usuarios
                 deptos={deptos}

@@ -341,3 +341,43 @@ def test_trava_4_injecao_silenciosa_de_memoria_e_auditoria_exclusiva_master(clie
     assert audit_body["total_individuais"] >= 1
     assert any(m["id"] == global_ok.json()["id"] for m in audit_body["memorias"])
     assert any(m["id"] == indiv.json()["id"] for m in audit_body["memorias"])
+
+
+def test_somente_master_edita_dados_cadastrais_do_departamento(client, auth):
+    _, admin_headers = _criar_e_logar(
+        client, auth, "admin-depto-edit@example.com", papel="admin", setor="ti"
+    )
+
+    # ADMIN não pode editar ramal, email ou horário do departamento -> 403
+    assert client.patch(
+        "/departamentos/suporte",
+        headers=admin_headers,
+        json={"ramal": "9999", "horario": "Seg-Sex 09h-19h"},
+    ).status_code == 403
+
+    # ADMIN continua podendo configurar SLA
+    assert client.patch(
+        "/departamentos/suporte",
+        headers=admin_headers,
+        json={"sla_horas": 16},
+    ).status_code == 200
+
+    # MASTER pode editar ramal, email, horário e descrição
+    updated = client.patch(
+        "/departamentos/suporte",
+        headers=auth,
+        json={
+            "ramal": "2040",
+            "email": "SUPORTE.NOVO@EMPRESA.COM.BR",
+            "horario": "Seg-Sex 07h30-19h00",
+            "descricao": "Atendimento técnico atualizado.",
+            "sla_horas": None,
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    body = updated.json()
+    assert body["ramal"] == "2040"
+    assert body["email"] == "suporte.novo@empresa.com.br"
+    assert body["horario"] == "Seg-Sex 07h30-19h00"
+    assert body["descricao"] == "Atendimento técnico atualizado."
+    assert body["sla_horas"] is None
