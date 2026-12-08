@@ -54,8 +54,14 @@ def test_rbac_user_comum_bloqueado_e_oculto_no_chat(client, auth):
     assert dm_comum.status_code == 404
 
 
+def _ws_ticket(client, headers):
+    res = client.post("/auth/ws-ticket", headers=headers)
+    assert res.status_code == 200, res.text
+    return res.json()["ticket"]
+
+
 def test_diretorio_contatos_busca_setor_e_presenca_websocket(client, auth):
-    carlos, tok_carlos, h_carlos = _criar_usuario_e_logar(
+    carlos, _, h_carlos = _criar_usuario_e_logar(
         client, auth, nome="Carlos FinChat", papel="operator", departamento_chave="financeiro"
     )
     maria, _, h_maria = _criar_usuario_e_logar(
@@ -72,7 +78,8 @@ def test_diretorio_contatos_busca_setor_e_presenca_websocket(client, auth):
     assert encontrado["online_status"] == "OFFLINE"
 
     # Conectando Carlos ao WebSocket -> ONLINE
-    with client.websocket_connect(f"/ws?token={tok_carlos}"):
+    ticket_carlos = _ws_ticket(client, h_carlos)
+    with client.websocket_connect(f"/ws?ticket={ticket_carlos}"):
         busca_online = client.get("/chat/contacts", params={"q": "Carlos FinChat"}, headers=h_maria)
         assert busca_online.status_code == 200
         c_online = next(c for c in busca_online.json() if c["id"] == carlos["id"])
@@ -81,7 +88,7 @@ def test_diretorio_contatos_busca_setor_e_presenca_websocket(client, auth):
 
         # Alterando presença do perfil para "em_reuniao" -> OCUPADO
         upd = client.patch(
-            "/auth/me/profile",
+            "/auth/me",
             json={"status_presenca": "em_reuniao"},
             headers=h_carlos,
         )
@@ -146,8 +153,12 @@ def test_ws_dm_send_presenca_nao_lidas_e_paginacao_cursor(client, auth):
     conv = client.post(f"/chat/direct/{bruno['id']}", headers=h_alice).json()
     conv_id = conv["id"]
 
-    with client.websocket_connect(f"/ws?token={tok_alice}") as ws_a:
-        with client.websocket_connect(f"/ws?token={tok_bruno}") as ws_b:
+    ticket_a = _ws_ticket(client, h_alice)
+    ticket_b = _ws_ticket(client, h_bruno)
+    ticket_c = _ws_ticket(client, h_intruso)
+
+    with client.websocket_connect(f"/ws?ticket={ticket_a}") as ws_a:
+        with client.websocket_connect(f"/ws?ticket={ticket_b}") as ws_b:
             # Alice recebe notificação de presença online de Bruno
             pres = ws_a.receive_json()
             assert pres["type"] == "chat_presence"
@@ -168,8 +179,8 @@ def test_ws_dm_send_presenca_nao_lidas_e_paginacao_cursor(client, auth):
                 assert evt_a["message"]["content"] == f"Mensagem WS {i}"
                 assert evt_b["message"]["id"] == evt_a["message"]["id"]
 
-            # Intruso tentando enviar via WS recebe dm_error
-            with client.websocket_connect(f"/ws?token={tok_intruso}") as ws_c:
+            # Intruso tentando enviar via WS recebe erro
+            with client.websocket_connect(f"/ws?ticket={ticket_c}") as ws_c:
                 # Drena presença do intruso nos outros sockets
                 ws_a.receive_json()
                 ws_b.receive_json()
@@ -179,7 +190,7 @@ def test_ws_dm_send_presenca_nao_lidas_e_paginacao_cursor(client, auth):
                     "content": "Tentativa não autorizada",
                 })
                 err = ws_c.receive_json()
-                assert err["type"] == "dm_error"
+                assert err["tipo"] == "erro"
 
     # Bruno tem 3 não lidas
     convs_bruno = client.get("/chat/conversations", headers=h_bruno).json()
@@ -264,8 +275,8 @@ def test_converter_mensagens_chat_em_protocolo(client, auth):
     assert all(m["converted_protocol_numero"] == proto["numero"] for m in msgs)
 
     # Histórico do protocolo registra origem_chat_conversation_id
-    detalhe = client.get(f"/protocolos/{proto['numero']}", headers=h_ti)
-    assert detalhe.status_code == 200, detalhe.text
-    hist = detalhe.json()["historico"]
+    hist_res = client.get(f"/protocolos/{proto['numero']}/historico", headers=h_ti)
+    assert hist_res.status_code == 200, hist_res.text
+    hist = hist_res.json()
     created_evt = next(h for h in hist if h["event"] == "created")
     assert created_evt["details"]["origem_chat_conversation_id"] == conv_id
