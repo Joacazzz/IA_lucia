@@ -1,8 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import Modal from "../components/Modal";
 import { useToast } from "../components/Toasts";
-import { formatCpf, formatPhone, onlyDigits } from "../utils";
+import {
+  PRESENCE_STATUSES,
+  PresenceBadge,
+  UserAvatar,
+  formatCpf,
+  formatPhone,
+  onlyDigits,
+  resizeImageToDataUrl,
+} from "../utils";
 
 const EMPTY_FORM = {
   nome: "",
@@ -28,6 +36,7 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
   const [saving, setSaving] = useState(false);
   const [busca, setBusca] = useState("");
   const [confirmingDeactivation, setConfirmingDeactivation] = useState(null);
+  const editPhotoRef = useRef(null);
 
   const isMaster = user?.papel === "master" && user?.permissoes?.includes("users:manage_all");
   const assignableRoles = isMaster
@@ -72,9 +81,23 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
       email: account.email,
       telefone: account.telefone ? formatPhone(account.telefone) : "",
       cpf: account.cpf ? formatCpf(account.cpf) : "",
+      foto_perfil: account.foto_perfil || null,
+      status_presenca: account.status_presenca || "disponivel",
       papel: account.papel,
       departamento_chave: account.departamento_chave || "",
     });
+  }
+
+  async function selecionarFotoEdicao(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageToDataUrl(file, 256);
+      setEditForm((current) => ({ ...current, foto_perfil: dataUrl }));
+    } catch (error) {
+      toast(error.message, "error");
+    }
   }
 
   async function saveUser(event) {
@@ -85,6 +108,7 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
         ...editForm,
         telefone: onlyDigits(editForm.telefone) || null,
         cpf: onlyDigits(editForm.cpf) || null,
+        foto_perfil: editForm.foto_perfil || null,
         departamento_chave: editForm.departamento_chave || null,
       };
       const updated = await api.patch(`/usuarios/${editing.id}`, payload);
@@ -188,7 +212,15 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
             {usuariosFiltrados.map((account) => (
               <article className="role-item" key={account.id}>
                 <div className="role-item-head">
-                  <strong>{account.nome}</strong>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                    <UserAvatar user={account} size={34} showStatus />
+                    <div style={{ minWidth: 0 }}>
+                      <strong>{account.nome}</strong>
+                      <div style={{ marginTop: 2 }}>
+                        <PresenceBadge status={account.status_presenca} />
+                      </div>
+                    </div>
+                  </div>
                   <span style={{ color: account.ativo ? "var(--grn)" : "var(--t3)" }}>
                     {account.ativo ? "Ativo" : "Inativo"}
                   </span>
@@ -202,9 +234,13 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
                     ].filter(Boolean).join(" · ")}
                   </div>
                 )}
-                <div className="card-sub">
-                  {account.papel_nome || account.papel}
-                  {account.departamento_chave ? ` · ${account.departamento_chave}` : " · Sem setor"}
+                <div className="card-sub" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                  <span className="role-tag role-atend">{account.papel_nome || account.papel}</span>
+                  <span className="depto-tag">
+                    {account.departamento_nome
+                      ? `${account.departamento_icone ? `${account.departamento_icone} ` : ""}${account.departamento_nome}`
+                      : (account.departamento_chave || "Sem setor")}
+                  </span>
                 </div>
                 {canUpdate && canTouchAccount(account) ? (
                   <div className="filters" style={{ marginTop: 10 }}>
@@ -291,6 +327,51 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
           </>}
         >
           <form id="edit-user-form" className="role-form" onSubmit={saveUser}>
+            <div className="fg" style={{ display: "flex", alignItems: "center", gap: 14 }}>
+              <UserAvatar
+                user={{ ...editing, nome: editForm.nome, foto_perfil: editForm.foto_perfil, status_presenca: editForm.status_presenca }}
+                size={56}
+                showStatus
+              />
+              <input
+                ref={editPhotoRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                hidden
+                onChange={selecionarFotoEdicao}
+              />
+              <div className="filters">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => editPhotoRef.current?.click()}
+                >
+                  {editForm.foto_perfil ? "Trocar foto" : "Adicionar foto"}
+                </button>
+                {editForm.foto_perfil && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setEditForm((current) => ({ ...current, foto_perfil: null }))}
+                  >
+                    Remover
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="fg">
+              <label className="fl" htmlFor="edit-user-status">Status de presença</label>
+              <select
+                id="edit-user-status"
+                className="fs"
+                value={editForm.status_presenca}
+                onChange={(event) => setEditForm((current) => ({ ...current, status_presenca: event.target.value }))}
+              >
+                {PRESENCE_STATUSES.map((item) => (
+                  <option key={item.key} value={item.key}>{item.label}</option>
+                ))}
+              </select>
+            </div>
             <div className="fg">
               <label className="fl" htmlFor="edit-user-name">Nome *</label>
               <input id="edit-user-name" className="fi" required value={editForm.nome}

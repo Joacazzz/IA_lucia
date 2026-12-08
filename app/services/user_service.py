@@ -126,7 +126,7 @@ class UserService:
         fields = body.model_dump(exclude_unset=True)
         if not fields:
             raise HTTPException(400, "Informe ao menos um campo para atualizar.")
-        for field in ("nome", "email", "papel", "ativo"):
+        for field in ("nome", "email", "papel", "ativo", "status_presenca"):
             if field in fields and fields[field] is None:
                 raise HTTPException(400, f"O campo {field} não pode ser nulo.")
         if "nome" in fields:

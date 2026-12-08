@@ -22,6 +22,33 @@ ApprovalStatus = Literal["PENDENTE", "APROVADA", "REJEITADA"]
 MemoryScopeType = Literal["usuario", "departamento", "protocolo", "global"]
 MemoryCategory = Literal["fato", "decisao", "preferencia", "pendencia", "resumo"]
 SnapshotTrigger = Literal["pausado", "encerrado", "manual"]
+PresenceStatus = Literal[
+    "disponivel",
+    "ausente",
+    "volto_ja",
+    "horario_almoco",
+    "em_reuniao",
+    "home_office",
+]
+
+_SAFE_PHOTO_RE = re.compile(
+    r"^(data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+|https://[^\s]+)$"
+)
+
+
+def _validate_foto_perfil(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Foto de perfil inválida.")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 500_000:
+        raise ValueError("A foto de perfil excede o tamanho máximo permitido.")
+    if not _SAFE_PHOTO_RE.match(cleaned):
+        raise ValueError("Formato de imagem inválido. Utilize PNG, JPG, WebP ou URL HTTPS.")
+    return cleaned
 
 
 def _normalize_email(value):
@@ -138,12 +165,39 @@ class UsuarioOut(ORM):
     email: str
     telefone: Optional[str] = None
     cpf: Optional[str] = None
+    foto_perfil: Optional[str] = None
+    status_presenca: PresenceStatus = "disponivel"
     papel: str
     papel_nome: str = ""
     tenant_key: str = "default"
     departamento_chave: Optional[str] = None
+    departamento_nome: Optional[str] = None
+    departamento_icone: Optional[str] = None
     ativo: bool
     permissoes: list[str] = Field(default_factory=list)
+
+
+class PerfilUpdateIn(BaseModel):
+    nome: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    sobrenome: Optional[str] = Field(default=None, max_length=120)
+    telefone: Optional[str] = None
+    foto_perfil: Optional[str] = None
+    status_presenca: Optional[PresenceStatus] = None
+
+    @field_validator("sobrenome", "telefone", mode="before")
+    @classmethod
+    def clean_optional_fields(cls, value):
+        return _strip_optional(value)
+
+    @field_validator("telefone")
+    @classmethod
+    def validate_optional_telefone(cls, value):
+        return _normalize_telefone(value) if value is not None else None
+
+    @field_validator("foto_perfil")
+    @classmethod
+    def validate_foto(cls, value):
+        return _validate_foto_perfil(value)
 
 
 class UsuarioIn(BaseModel):
@@ -183,6 +237,8 @@ class UsuarioUpdate(BaseModel):
     email: Optional[EmailStr] = None
     telefone: Optional[str] = None
     cpf: Optional[str] = None
+    foto_perfil: Optional[str] = None
+    status_presenca: Optional[PresenceStatus] = None
     papel: Optional[str] = Field(default=None, min_length=2, max_length=40)
     departamento_chave: Optional[str] = None
     ativo: Optional[bool] = None
@@ -206,6 +262,11 @@ class UsuarioUpdate(BaseModel):
     @classmethod
     def validate_optional_cpf(cls, value):
         return _normalize_cpf(value) if value is not None else None
+
+    @field_validator("foto_perfil")
+    @classmethod
+    def validate_foto(cls, value):
+        return _validate_foto_perfil(value)
 
 
 class UsuarioResetSenhaIn(BaseModel):

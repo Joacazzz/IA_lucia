@@ -30,6 +30,10 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     telefone: Mapped[str | None] = mapped_column(String(20), nullable=True)
     cpf: Mapped[str | None] = mapped_column(String(11), unique=True, index=True, nullable=True)
+    foto_perfil: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status_presenca: Mapped[str] = mapped_column(
+        String(40), default="disponivel", server_default="disponivel", nullable=False
+    )
     senha_hash: Mapped[str] = mapped_column(String(255))
     papel: Mapped[str] = mapped_column(String(40), index=True)
     tenant_key: Mapped[str] = mapped_column(

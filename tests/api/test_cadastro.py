@@ -171,3 +171,76 @@ def test_cadastro_acompanha_nova_role_com_menor_permissao(client):
             )
             if created_role:
                 created_role.ativo = False
+
+
+def test_editar_perfil_foto_status_e_setor(client, auth):
+    created = client.post(
+        "/usuarios",
+        headers=auth,
+        json={
+            "nome": "Lucia Perfil",
+            "email": "perfil-teste@example.com",
+            "senha": "senha-segura-123",
+            "papel": "operator",
+            "departamento_chave": "ti",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["departamento_nome"] == "Tecnologia da Informacao"
+    assert created.json()["departamento_icone"] == "💻"
+    assert created.json()["status_presenca"] == "disponivel"
+
+    tok = client.post(
+        "/auth/login",
+        json={"email": "perfil-teste@example.com", "password": "senha-segura-123"},
+    ).json()["access_token"]
+    user_headers = {"Authorization": f"Bearer {tok}"}
+
+    # Atualiza foto válida (PNG data URL), nome, telefone e todos os status solicitados
+    sample_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    for status in ("ausente", "volto_ja", "horario_almoco", "em_reuniao", "home_office", "disponivel"):
+        resp = client.patch(
+            "/auth/me",
+            headers=user_headers,
+            json={
+                "nome": "Lucia Atualizada",
+                "telefone": "(11) 91234-5678",
+                "foto_perfil": sample_png,
+                "status_presenca": status,
+                "papel": "master",  # deve ser ignorado
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["nome"] == "Lucia Atualizada"
+        assert data["telefone"] == "11912345678"
+        assert data["foto_perfil"] == sample_png
+        assert data["status_presenca"] == status
+        assert data["papel"] == "operator"
+        assert data["departamento_nome"] == "Tecnologia da Informacao"
+
+    # Rejeita status inválido e foto insegura (XSS / SVG / javascript)
+    assert client.patch(
+        "/auth/me",
+        headers=user_headers,
+        json={"status_presenca": "status_inexistente"},
+    ).status_code == 422
+    assert client.patch(
+        "/auth/me",
+        headers=user_headers,
+        json={"foto_perfil": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="},
+    ).status_code == 422
+    assert client.patch(
+        "/auth/me",
+        headers=user_headers,
+        json={"foto_perfil": "javascript:alert(1)"},
+    ).status_code == 422
+
+    # Permite remover foto
+    removed = client.patch(
+        "/auth/me",
+        headers=user_headers,
+        json={"foto_perfil": None},
+    )
+    assert removed.status_code == 200
+    assert removed.json()["foto_perfil"] is None

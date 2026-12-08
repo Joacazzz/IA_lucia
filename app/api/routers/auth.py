@@ -4,7 +4,7 @@ import logging
 import math
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -22,8 +22,8 @@ from ...core.security import (
 )
 from ...db.database import get_db
 from ...db.documents import utcnow
-from ...db.models import LoginAttempt, Role, User
-from ...schemas import CadastroIn, LoginIn, TrocarSenhaIn, UsuarioOut, WSTicketOut
+from ...db.models import LoginAttempt, Protocol, Role, User
+from ...schemas import CadastroIn, LoginIn, PerfilUpdateIn, TrocarSenhaIn, UsuarioOut, WSTicketOut
 from ...services.realtime import manager
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -158,6 +158,42 @@ def criar_ws_ticket(
 @router.get("/me", response_model=UsuarioOut)
 def me(user: dict = Depends(get_current_user)):
     return user
+
+
+@router.patch("/me", response_model=UsuarioOut)
+def atualizar_perfil(
+    body: PerfilUpdateIn,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    account = db.get(User, user["id"])
+    if not account:
+        raise HTTPException(404, "Usuário não encontrado.")
+
+    fields = body.model_dump(exclude_unset=True)
+    if not fields:
+        return resolve_user(account, db)
+
+    if "nome" in fields:
+        if fields["nome"] is None or not fields["nome"].strip():
+            raise HTTPException(400, "O nome não pode ficar vazio.")
+        fields["nome"] = fields["nome"].strip()
+    if "status_presenca" in fields and fields["status_presenca"] is None:
+        raise HTTPException(400, "O status de presença não pode ser nulo.")
+
+    nome_mudou = "nome" in fields and fields["nome"] != account.nome
+    for field, value in fields.items():
+        setattr(account, field, value)
+
+    if nome_mudou:
+        db.execute(
+            update(Protocol)
+            .where(Protocol.responsavel_user_id == account.id)
+            .values(responsavel_nome=account.nome)
+        )
+
+    db.commit()
+    return resolve_user(account, db)
 
 
 @router.post("/trocar-senha")

@@ -177,8 +177,9 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
             "SELECT COUNT(*) FROM aprovacoes"
         ).scalar_one() == 0
         assert connection.exec_driver_sql(
-            "SELECT auth_version, sobrenome, telefone, cpf, tenant_key FROM usuarios WHERE id = 7"
-        ).one() == (0, None, None, None, "default")
+            "SELECT auth_version, sobrenome, telefone, cpf, tenant_key, foto_perfil, status_presenca "
+            "FROM usuarios WHERE id = 7"
+        ).one() == (0, None, None, None, "default", None, "disponivel")
         assert connection.exec_driver_sql(
             "SELECT COUNT(*) FROM memorias_longo_prazo WHERE aprovada = 1"
         ).scalar_one() == 0
@@ -187,4 +188,4 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
         ).scalar_one() == 0
         assert connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalar_one() == "0009_rbac_global_memory"
+        ).scalar_one() == "0010_user_profile_status"

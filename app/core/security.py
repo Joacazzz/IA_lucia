@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 
 from .config import settings
 from ..db.database import get_db
-from ..db.models import Role, User, WSTicket
+from ..db.models import Department, Role, User, WSTicket
 
 ALGORITHM = "HS256"
 
@@ -98,6 +98,16 @@ def resolve_user(user: dict, db) -> dict:
     )
     resolved["papel_nome"] = role.nome if role else resolved["papel"]
     resolved["permissoes"] = role.permissoes if role else []
+    dept_key = resolved.get("departamento_chave")
+    if dept_key:
+        dept = db.scalar(select(Department).where(Department.chave == dept_key))
+        resolved["departamento_nome"] = dept.nome if dept else dept_key
+        resolved["departamento_icone"] = dept.icone if dept else None
+    else:
+        resolved["departamento_nome"] = None
+        resolved["departamento_icone"] = None
+    if not resolved.get("status_presenca"):
+        resolved["status_presenca"] = "disponivel"
     return resolved
 
 

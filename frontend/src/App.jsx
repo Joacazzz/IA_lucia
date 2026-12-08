@@ -11,9 +11,11 @@ import Departamentos from "./pages/Departamentos";
 import Memoria from "./pages/Memoria";
 import Mencoes from "./pages/Mencoes";
 import Notificacoes from "./pages/Notificacoes";
+import Perfil from "./pages/Perfil";
 import Protocolos from "./pages/Protocolos";
 import Roles from "./pages/Roles";
 import Usuarios from "./pages/Usuarios";
+import { UserAvatar, getPresence } from "./utils";
 
 // O Chart.js só é baixado quando o dashboard é aberto.
 const Dashboard = lazy(() => import("./pages/Dashboard"));
@@ -28,6 +30,7 @@ const TITLES = {
   mencoes: "Menções",
   roles: "Roles e permissões",
   usuarios: "Usuários",
+  perfil: "Meu perfil",
 };
 
 const NOTIFICATIONS_LIMIT = 100;
@@ -270,6 +273,7 @@ export default function App() {
     && (!item.sector || canManageRoles));
 
   useEffect(() => {
+    if (page === "perfil") return;
     if (nav.length && !nav.some((item) => item.id === page)) setPage(nav[0].id);
   }, [page, user, nav.length]);
 
@@ -320,18 +324,26 @@ export default function App() {
         </nav>
         <div className="sidebar-foot">
           {user && (
-            <div className="user-row">
-              <div className="avatar">{user.nome.charAt(0).toUpperCase()}</div>
-              <div>
+            <button
+              type="button"
+              className={`user-row user-row-btn ${page === "perfil" ? "active" : ""}`}
+              onClick={() => go("perfil")}
+              title="Editar meu perfil, foto e status"
+            >
+              <UserAvatar user={user} size={34} showStatus />
+              <div style={{ minWidth: 0, textAlign: "left" }}>
                 <div className="user-name">{user.nome.split(" ")[0]}</div>
-                <div className="user-role">{user.papel_nome || user.papel}</div>
+                <div className="user-role">
+                  {user.departamento_nome || user.papel_nome || user.papel}
+                </div>
+                <div className="user-presence-mini">
+                  {getPresence(user.status_presenca).label}
+                </div>
               </div>
-            </div>
+            </button>
           )}
-          <button className="logout-btn" onClick={logout}>Sair da conta</button>
-          <button className="logout-btn" style={{ marginTop: 6 }} onClick={() => setSenhaModalAberto(true)}>
-            Alterar minha senha
-          </button>
+          <button className="logout-btn" onClick={() => go("perfil")}>Meu perfil</button>
+          <button className="logout-btn" style={{ marginTop: 6 }} onClick={logout}>Sair da conta</button>
           <div style={{ marginTop: 8 }}>
             <span className={`conn-dot ${online ? "on" : ""}`} />
             {online ? "Tempo real conectado" : "Reconectando…"}
@@ -394,7 +406,18 @@ export default function App() {
             )}
             {page === "mencoes" && can("protocolos.read") && <Mencoes onOpenProtocol={openMentionedProtocol} onUnreadChange={setUnreadMentions} />}
             {page === "notificacoes" && <Notificacoes notifs={notifs} clear={clearNotifications} onOpenProtocol={openProtocolFromNotification} />}
-            {!nav.some((item) => item.id === page) && <div className="empty-text">Seu papel não possui acesso a esta área.</div>}
+            {page === "perfil" && user && (
+              <Perfil
+                user={user}
+                deptosByKey={deptosByKey}
+                onUserUpdated={(updated) => {
+                  session.save(token, updated);
+                  setUser(updated);
+                }}
+                onOpenPasswordModal={() => setSenhaModalAberto(true)}
+              />
+            )}
+            {page !== "perfil" && !nav.some((item) => item.id === page) && <div className="empty-text">Seu papel não possui acesso a esta área.</div>}
         </div>
       </div>
       {senhaModalAberto && <TrocarSenhaModal onClose={() => setSenhaModalAberto(false)} onChanged={logout} />}

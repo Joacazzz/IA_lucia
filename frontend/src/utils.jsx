@@ -32,6 +32,95 @@ export const TRIGGER_LABELS = {
   webhook: "Webhook",
 };
 
+export const PRESENCE_STATUSES = [
+  { key: "disponivel", label: "Disponível", icon: "●", color: "var(--grn)" },
+  { key: "home_office", label: "Home office", icon: "🏠", color: "var(--acc)" },
+  { key: "em_reuniao", label: "Em reunião", icon: "📅", color: "var(--pur)" },
+  { key: "volto_ja", label: "Volto já", icon: "⏳", color: "var(--amb)" },
+  { key: "horario_almoco", label: "Horário de almoço", icon: "🍽️", color: "var(--amb)" },
+  { key: "ausente", label: "Ausente", icon: "⛔", color: "var(--t3)" },
+];
+
+export const PRESENCE_BY_KEY = Object.fromEntries(
+  PRESENCE_STATUSES.map((item) => [item.key, item]),
+);
+
+export function getPresence(key) {
+  return PRESENCE_BY_KEY[key] || PRESENCE_STATUSES[0];
+}
+
+export function PresenceBadge({ status }) {
+  const item = getPresence(status);
+  return (
+    <span className="presence-badge">
+      <span className="presence-dot-inline" style={{ background: item.color }} />
+      {item.label}
+    </span>
+  );
+}
+
+export function UserAvatar({ user, size = 32, showStatus = true }) {
+  const initial = (user?.nome || "?").trim().charAt(0).toUpperCase() || "?";
+  const presence = getPresence(user?.status_presenca);
+  const dotSize = Math.max(8, Math.round(size * 0.28));
+  return (
+    <span
+      className="avatar-shell"
+      style={{ width: size, height: size, fontSize: Math.max(11, Math.round(size * 0.38)) }}
+      title={`${user?.nome || "Usuário"} · ${presence.label}`}
+    >
+      {user?.foto_perfil ? (
+        <img className="avatar-img" src={user.foto_perfil} alt={user.nome || "Foto de perfil"} />
+      ) : (
+        <span className="avatar-fallback">{initial}</span>
+      )}
+      {showStatus && (
+        <span
+          className="avatar-status-dot"
+          style={{
+            width: dotSize,
+            height: dotSize,
+            background: presence.color,
+          }}
+          aria-label={presence.label}
+        />
+      )}
+    </span>
+  );
+}
+
+export function resizeImageToDataUrl(file, maxSize = 256) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type || !file.type.startsWith("image/")) {
+      reject(new Error("Selecione um arquivo de imagem válido (PNG, JPG ou WebP)."));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Não foi possível ler a imagem selecionada."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Imagem corrompida ou formato não suportado."));
+      img.onload = () => {
+        const side = Math.min(img.width, img.height);
+        const sx = Math.floor((img.width - side) / 2);
+        const sy = Math.floor((img.height - side) / 2);
+        const canvas = document.createElement("canvas");
+        canvas.width = maxSize;
+        canvas.height = maxSize;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, maxSize, maxSize);
+        let dataUrl = canvas.toDataURL("image/webp", 0.85);
+        if (!dataUrl.startsWith("data:image/webp")) {
+          dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+        }
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 const BADGE = {
   "Aberto": "b-amb",
   "Em andamento": "b-pur",
