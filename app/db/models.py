@@ -6,6 +6,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -196,6 +197,34 @@ class ProtocolHistory(Base):
 @event.listens_for(ProtocolHistory, "before_delete")
 def _prevent_protocol_history_mutation(_mapper, _connection, _target) -> None:
     raise ValueError("O histórico de protocolos é imutável e não pode ser alterado ou excluído.")
+
+
+class ProtocolAttachment(Base):
+    __tablename__ = "protocolo_anexos"
+    __table_args__ = (
+        Index("ix_anexos_protocolo_historico", "protocol_id", "history_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    protocol_id: Mapped[int] = mapped_column(
+        ForeignKey("protocolos.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    history_id: Mapped[int] = mapped_column(
+        ForeignKey("protocolo_historico.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    nome_arquivo: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    tamanho_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    conteudo: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    criado_por_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class ApprovalRequest(Base):

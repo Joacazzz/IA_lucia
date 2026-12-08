@@ -10,11 +10,22 @@ import {
   WorkflowStateBadge,
   deptoLabel,
   fmtDate,
+  formatBytes,
+  readFileAsDataUrl,
   useDebounced,
 } from "../utils";
 
 const PAGE_SIZE = 25;
 const HISTORY_PAGE_SIZE = 20;
+const MAX_COMMENT_FILES = 5;
+const MAX_COMMENT_FILE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_COMMENT_MIME = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
 
 const STATE_DOT_COLOR = {
   ABERTO: "var(--amb)",
@@ -559,7 +570,7 @@ export default function Protocolos({
             proto={protocol}
             deptosByKey={deptosByKey}
             canUpdate={canUpdate && (isAdmin || user?.departamento_chave === protocol.departamento_chave)}
-            canComment={canUpdate}
+            canComment={canUpdate || canCreate}
             canReadMemory={permissions.includes("memoria.read")}
             canWriteMemory={permissions.includes("memoria.write")}
             onClose={() => closeProtocolTab(protocol.numero)}
@@ -616,7 +627,15 @@ function DetalheProtocolo({
   const [intencaoSelecionada, setIntencaoSelecionada] = useState("");
   const [mensagemIntencao, setMensagemIntencao] = useState("");
   const [ultimoSnapshot, setUltimoSnapshot] = useState(null);
+  const [pendingFiles, setPendingFiles] = useState([]);
+  const [previewAttachment, setPreviewAttachment] = useState(null);
+  const [loadingAttachmentId, setLoadingAttachmentId] = useState(null);
   const commentRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  useEffect(() => () => {
+    if (previewAttachment?.url) URL.revokeObjectURL(previewAttachment.url);
+  }, [previewAttachment]);
 
   useEffect(() => {
     setDescricao(proto.descricao || "");
@@ -841,8 +860,88 @@ function DetalheProtocolo({
     }
   }
 
+  async function anexarArquivos(fileList) {
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return;
+    if (pendingFiles.length + incoming.length > MAX_COMMENT_FILES) {
+      toast(`Máximo de ${MAX_COMMENT_FILES} arquivos por comentário.`, "error");
+      return;
+    }
+    const prepared = [];
+    for (const file of incoming) {
+      const mime = (file.type || "").toLowerCase();
+      if (!ALLOWED_COMMENT_MIME.has(mime)) {
+        toast(`"${file.name}" não é suportado. Envie apenas PDF ou imagens (PNG, JPG, WebP, GIF).`, "error");
+        continue;
+      }
+      if (file.size > MAX_COMMENT_FILE_BYTES) {
+        toast(`"${file.name}" excede o limite de 5 MB.`, "error");
+        continue;
+      }
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        prepared.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          nome_arquivo: file.name || (mime === "application/pdf" ? "documento.pdf" : "imagem.png"),
+          content_type: mime,
+          tamanho_bytes: file.size,
+          conteudo_base64: dataUrl,
+          isImage: mime.startsWith("image/"),
+        });
+      } catch (error) {
+        toast(error.message, "error");
+      }
+    }
+    if (prepared.length) {
+      setPendingFiles((current) => [...current, ...prepared].slice(0, MAX_COMMENT_FILES));
+    }
+  }
+
+  function handlePasteFiles(event) {
+    const items = Array.from(event.clipboardData?.items || []);
+    const files = items
+      .filter((item) => item.kind === "file")
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (files.length) {
+      anexarArquivos(files);
+    }
+  }
+
+  async function abrirAnexo(anexo, download = false) {
+    setLoadingAttachmentId(anexo.id);
+    try {
+      const urlPath = `/protocolos/${encodeURIComponent(proto.numero)}/anexos/${anexo.id}${download ? "?download=true" : ""}`;
+      const blob = await api.blob(urlPath);
+      const objectUrl = URL.createObjectURL(blob);
+      if (download) {
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = anexo.nome_arquivo;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+        return;
+      }
+      setPreviewAttachment((prev) => {
+        if (prev?.url) URL.revokeObjectURL(prev.url);
+        return { ...anexo, url: objectUrl };
+      });
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setLoadingAttachmentId(null);
+    }
+  }
+
+  function fecharPreview() {
+    setPreviewAttachment((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  }
+
   async function adicionarComentario() {
-    if (!comentario.trim()) return;
+    if (!comentario.trim() && pendingFiles.length === 0) return;
     setSaving(true);
     try {
       const mencoesUserIds = selectedMentions
@@ -853,12 +952,18 @@ function DetalheProtocolo({
       await api.post(`/protocolos/${proto.numero}/comentarios`, {
         comentario,
         mencoes_user_ids: mencoesUserIds,
+        anexos: pendingFiles.map((file) => ({
+          nome_arquivo: file.nome_arquivo,
+          content_type: file.content_type,
+          conteudo_base64: file.conteudo_base64,
+        })),
       });
       setComentario("");
       setSelectedMentions([]);
+      setPendingFiles([]);
       setHistoryPage(0);
       setHistoryKey((key) => key + 1);
-      toast("Comentário interno adicionado");
+      toast(pendingFiles.length ? "Comentário e anexo(s) adicionados" : "Comentário interno adicionado");
     } catch (e) {
       toast(e.message, "error");
     } finally {
@@ -1197,9 +1302,10 @@ function DetalheProtocolo({
                   className="ft"
                   style={{ minHeight: 88 }}
                   maxLength={5000}
-                  placeholder="Escreva um comentário interno… Digite @ para mencionar."
+                  placeholder="Escreva um comentário interno… Digite @ para mencionar ou cole uma imagem."
                   value={comentario}
                   onChange={atualizarComentario}
+                  onPaste={handlePasteFiles}
                 />
                 {mentionSuggestions.length > 0 && (
                   <div className="mention-suggestions">
@@ -1217,9 +1323,64 @@ function DetalheProtocolo({
                   </div>
                 )}
               </div>
-              <button className="btn btn-primary btn-sm" onClick={adicionarComentario} disabled={saving || !comentario.trim()}>
-                Comentar
-              </button>
+
+              {pendingFiles.length > 0 && (
+                <div className="attachment-queue">
+                  {pendingFiles.map((file) => (
+                    <div className="attachment-chip" key={file.id}>
+                      {file.isImage ? (
+                        <img className="attachment-thumb" src={file.conteudo_base64} alt={file.nome_arquivo} />
+                      ) : (
+                        <span className="attachment-pdf-badge" aria-hidden="true">PDF</span>
+                      )}
+                      <div className="attachment-chip-info">
+                        <span className="attachment-chip-name">{file.nome_arquivo}</span>
+                        <span className="attachment-chip-size">{formatBytes(file.tamanho_bytes)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="attachment-chip-remove"
+                        aria-label={`Remover ${file.nome_arquivo}`}
+                        onClick={() => setPendingFiles((cur) => cur.filter((f) => f.id !== file.id))}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="comment-actions-row">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/pdf,image/png,image/jpeg,image/webp,image/gif"
+                  multiple
+                  hidden
+                  onChange={(event) => {
+                    anexarArquivos(event.target.files);
+                    event.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={saving || pendingFiles.length >= MAX_COMMENT_FILES}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  📎 Anexar PDF / imagem
+                </button>
+                <span className="card-sub" style={{ marginRight: "auto" }}>
+                  Até {MAX_COMMENT_FILES} arquivos (máx. 5 MB)
+                </span>
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={adicionarComentario}
+                  disabled={saving || (!comentario.trim() && pendingFiles.length === 0)}
+                >
+                  {saving ? "Enviando…" : "Comentar"}
+                </button>
+              </div>
             </div>
           )}
 
@@ -1251,6 +1412,43 @@ function DetalheProtocolo({
                     )}
                   </div>
                   {item.comentario && <p className="protocol-comment">{item.comentario}</p>}
+                  {Array.isArray(item.anexos) && item.anexos.length > 0 && (
+                    <div className="history-attachments">
+                      {item.anexos.map((anexo) => {
+                        const isPdf = anexo.content_type === "application/pdf";
+                        const busy = loadingAttachmentId === anexo.id;
+                        return (
+                          <div className="attachment-card" key={anexo.id}>
+                            <span className={`attachment-kind ${isPdf ? "is-pdf" : "is-img"}`} aria-hidden="true">
+                              {isPdf ? "PDF" : "IMG"}
+                            </span>
+                            <div className="attachment-chip-info">
+                              <span className="attachment-chip-name">{anexo.nome_arquivo}</span>
+                              <span className="attachment-chip-size">{formatBytes(anexo.tamanho_bytes)}</span>
+                            </div>
+                            <div className="filters">
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                disabled={busy}
+                                onClick={() => abrirAnexo(anexo, false)}
+                              >
+                                {busy ? "…" : "Visualizar"}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                disabled={busy}
+                                onClick={() => abrirAnexo(anexo, true)}
+                              >
+                                Baixar
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                   {item.details?.motivo && (
                     <div className="protocol-history-meta">Motivo: {item.details.motivo}</div>
                   )}
@@ -1282,6 +1480,42 @@ function DetalheProtocolo({
           )}
         </section>
       </div>
+
+      {previewAttachment && (
+        <Modal
+          title={previewAttachment.nome_arquivo}
+          wide
+          onClose={fecharPreview}
+          footer={<>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => abrirAnexo(previewAttachment, true)}
+            >
+              Baixar arquivo
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={fecharPreview}>
+              Fechar
+            </button>
+          </>}
+        >
+          {previewAttachment.content_type === "application/pdf" ? (
+            <iframe
+              className="attachment-preview-pdf"
+              src={previewAttachment.url}
+              title={previewAttachment.nome_arquivo}
+            />
+          ) : (
+            <div className="attachment-preview-img-wrap">
+              <img
+                className="attachment-preview-img"
+                src={previewAttachment.url}
+                alt={previewAttachment.nome_arquivo}
+              />
+            </div>
+          )}
+        </Modal>
+      )}
     </div>
   );
 }

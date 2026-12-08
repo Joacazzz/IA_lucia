@@ -492,3 +492,131 @@ def test_admin_com_setor_prioriza_protocolos_do_proprio_setor(client, auth):
     first_non_own = flags.index(False) if False in flags else len(flags)
     assert all(flags[:first_non_own])
     assert not any(flags[first_non_own:])
+
+
+def test_anexos_pdf_e_imagem_em_comentarios_com_isolamento_e_validacao(client, auth):
+    import base64
+
+    p = _criar_protocolo(client, auth, desc="Protocolo com anexos", origem="suporte", depto="rh")
+    numero = p["numero"]
+
+    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
+    png_bytes = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+
+    # Envia comentário com PDF + imagem PNG
+    resp = client.post(
+        f"/protocolos/{numero}/comentarios",
+        headers=auth,
+        json={
+            "comentario": "Seguem comprovante em PDF e print.",
+            "anexos": [
+                {
+                    "nome_arquivo": "comprovante.pdf",
+                    "content_type": "application/pdf",
+                    "conteudo_base64": base64.b64encode(pdf_bytes).decode(),
+                },
+                {
+                    "nome_arquivo": "evidencia.png",
+                    "content_type": "image/png",
+                    "conteudo_base64": "data:image/png;base64," + base64.b64encode(png_bytes).decode(),
+                },
+            ],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    anexos = resp.json()["anexos"]
+    assert len(anexos) == 2
+    assert anexos[0]["nome_arquivo"] == "comprovante.pdf"
+    assert anexos[0]["content_type"] == "application/pdf"
+    assert anexos[0]["tamanho_bytes"] == len(pdf_bytes)
+    assert anexos[1]["nome_arquivo"] == "evidencia.png"
+    assert anexos[1]["content_type"] == "image/png"
+
+    # Comentário somente com anexo (sem texto) também é aceito
+    only_file = client.post(
+        f"/protocolos/{numero}/comentarios",
+        headers=auth,
+        json={
+            "comentario": "",
+            "anexos": [
+                {
+                    "nome_arquivo": "somente-pdf.pdf",
+                    "content_type": "application/pdf",
+                    "conteudo_base64": base64.b64encode(pdf_bytes).decode(),
+                },
+            ],
+        },
+    )
+    assert only_file.status_code == 201, only_file.text
+
+    # Histórico lista metadados dos anexos sem conteúdo binário
+    hist = client.get(f"/protocolos/{numero}/historico", headers=auth).json()
+    assert any(len(item["anexos"]) == 2 for item in hist)
+
+    # Download autenticado retorna bytes exatos + headers seguros
+    dl_pdf = client.get(
+        f"/protocolos/{numero}/anexos/{anexos[0]['id']}?download=true",
+        headers=auth,
+    )
+    assert dl_pdf.status_code == 200
+    assert dl_pdf.content == pdf_bytes
+    assert dl_pdf.headers["content-type"] == "application/pdf"
+    assert dl_pdf.headers["x-content-type-options"] == "nosniff"
+    assert "attachment" in dl_pdf.headers["content-disposition"]
+
+    dl_png = client.get(
+        f"/protocolos/{numero}/anexos/{anexos[1]['id']}",
+        headers=auth,
+    )
+    assert dl_png.status_code == 200
+    assert dl_png.content == png_bytes
+
+    # Isolamento: usuário de outro setor não consegue baixar o anexo
+    client.post(
+        "/usuarios",
+        headers=auth,
+        json={
+            "nome": "Operador Obras",
+            "email": "op-obras-anexo@example.com",
+            "senha": "senha-segura-123",
+            "papel": "operator",
+            "departamento_chave": "obras",
+        },
+    )
+    tok = client.post(
+        "/auth/login",
+        json={"email": "op-obras-anexo@example.com", "password": "senha-segura-123"},
+    ).json()["access_token"]
+    assert client.get(
+        f"/protocolos/{numero}/anexos/{anexos[0]['id']}",
+        headers={"Authorization": f"Bearer {tok}"},
+    ).status_code == 404
+
+    # Segurança: rejeita SVG e arquivo com magic bytes falsificados
+    assert client.post(
+        f"/protocolos/{numero}/comentarios",
+        headers=auth,
+        json={
+            "comentario": "Tentativa SVG",
+            "anexos": [{
+                "nome_arquivo": "xss.svg",
+                "content_type": "image/svg+xml",
+                "conteudo_base64": base64.b64encode(b"<svg></svg>").decode(),
+            }],
+        },
+    ).status_code == 400
+
+    assert client.post(
+        f"/protocolos/{numero}/comentarios",
+        headers=auth,
+        json={
+            "comentario": "PDF falso",
+            "anexos": [{
+                "nome_arquivo": "falso.pdf",
+                "content_type": "application/pdf",
+                "conteudo_base64": base64.b64encode(b"<html>not a pdf</html>").decode(),
+            }],
+        },
+    ).status_code == 400

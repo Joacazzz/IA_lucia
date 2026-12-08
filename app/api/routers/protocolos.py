@@ -1,10 +1,15 @@
+import base64
+import binascii
 import datetime as dt
+from pathlib import Path
+import re
 from typing import Literal, Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import case, func, or_, select
+from sqlalchemy.orm import defer
 
 from ...core.access import protocol_departments, protocol_filter
 from ...core.config import settings
@@ -24,12 +29,15 @@ from ...db.models import (
     Department,
     MentionNotification,
     Protocol,
+    ProtocolAttachment,
     ProtocolHistory,
     User,
 )
 from ...schemas import (
     AprovacaoOut,
     ProtoCreate,
+    ProtocoloAnexoIn,
+    ProtocoloAnexoOut,
     ProtocoloComentarioIn,
     ProtocoloHistoricoOut,
     ProtocoloIntencaoIn,
@@ -52,6 +60,66 @@ _TRANSICOES_STATUS = {
     "Resolvido": set(),
     "Cancelado": set(),
 }
+_ALLOWED_ATTACHMENT_TYPES = {
+    "application/pdf": ".pdf",
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+_MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024  # 5 MB por arquivo
+
+
+def _sanitize_filename(raw_name: str, default_ext: str) -> str:
+    name = Path(raw_name or "").name
+    name = re.sub(r'[\x00-\x1f"\\/:*?<>|]+', "_", name).strip(". ")
+    if not name:
+        return f"anexo{default_ext}"
+    return name[:200]
+
+
+def _validate_magic_bytes(content_type: str, data: bytes) -> bool:
+    if content_type == "application/pdf":
+        return data.startswith(b"%PDF-")
+    if content_type == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type in {"image/jpeg", "image/jpg"}:
+        return data.startswith(b"\xff\xd8\xff")
+    if content_type == "image/webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    if content_type == "image/gif":
+        return data.startswith((b"GIF87a", b"GIF89a"))
+    return False
+
+
+def _decode_and_validate_attachment(anexo: ProtocoloAnexoIn) -> tuple[str, str, bytes]:
+    ctype = (anexo.content_type or "").split(";")[0].strip().lower()
+    if ctype == "image/jpg":
+        ctype = "image/jpeg"
+    if ctype not in _ALLOWED_ATTACHMENT_TYPES:
+        raise HTTPException(
+            400,
+            "Tipo de arquivo não permitido. Envie apenas PDF ou imagens (PNG, JPG, WebP, GIF).",
+        )
+    raw_b64 = anexo.conteudo_base64.strip()
+    if "," in raw_b64 and raw_b64.lower().startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[1]
+    try:
+        data = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(400, "Conteúdo do anexo inválido (base64 corrompido).") from exc
+    if not data:
+        raise HTTPException(400, "O arquivo anexado está vazio.")
+    if len(data) > _MAX_ATTACHMENT_BYTES:
+        raise HTTPException(400, "Cada anexo pode ter no máximo 5 MB.")
+    if not _validate_magic_bytes(ctype, data):
+        raise HTTPException(
+            400,
+            "O conteúdo do arquivo não corresponde a um PDF ou imagem válida.",
+        )
+    filename = _sanitize_filename(anexo.nome_arquivo, _ALLOWED_ATTACHMENT_TYPES[ctype])
+    return filename, ctype, data
 
 
 def _agora() -> str:
@@ -858,13 +926,66 @@ def historico(
     )
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
-    return list(db.scalars(
+    entries = list(db.scalars(
         select(ProtocolHistory)
         .where(ProtocolHistory.protocol_id == p.id)
         .order_by(ProtocolHistory.created_at.desc(), ProtocolHistory.id.desc())
         .offset(offset)
         .limit(limit)
     ))
+    anexos_por_historico: dict[int, list[ProtocoloAnexoOut]] = {}
+    if entries:
+        entry_ids = [entry.id for entry in entries]
+        attachments = list(db.scalars(
+            select(ProtocolAttachment)
+            .options(defer(ProtocolAttachment.conteudo))
+            .where(ProtocolAttachment.history_id.in_(entry_ids))
+            .order_by(ProtocolAttachment.id.asc())
+        ))
+        for item in attachments:
+            anexos_por_historico.setdefault(item.history_id, []).append(
+                ProtocoloAnexoOut.model_validate(item)
+            )
+    result = []
+    for entry in entries:
+        out = ProtocoloHistoricoOut.model_validate(entry)
+        out.anexos = anexos_por_historico.get(entry.id, [])
+        result.append(out)
+    return result
+
+
+@router.get("/{numero}/anexos/{anexo_id}")
+def baixar_anexo(
+    numero: str,
+    anexo_id: int,
+    download: bool = False,
+    db=Depends(get_db),
+    _user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
+):
+    p = db.scalar(
+        select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
+    )
+    if not p:
+        raise HTTPException(404, "Protocolo não encontrado.")
+    anexo = db.scalar(
+        select(ProtocolAttachment).where(
+            ProtocolAttachment.id == anexo_id,
+            ProtocolAttachment.protocol_id == p.id,
+        )
+    )
+    if not anexo:
+        raise HTTPException(404, "Anexo não encontrado.")
+    disposition = "attachment" if download else "inline"
+    safe_name = _sanitize_filename(anexo.nome_arquivo, "")
+    return Response(
+        content=anexo.conteudo,
+        media_type=anexo.content_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+            "Cache-Control": "private, max-age=300",
+        },
+    )
 
 
 @router.post(
@@ -877,7 +998,7 @@ def comentar(
     body: ProtocoloComentarioIn,
     background: BackgroundTasks,
     db=Depends(get_db),
-    _user: dict = Depends(require_any_permission("protocolos.update", "protocol:queue")),
+    _user: dict = Depends(require_any_permission("protocolos.update", "protocol:queue", "protocol:own")),
 ):
     p = db.scalar(
         select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
@@ -885,8 +1006,14 @@ def comentar(
     if not p:
         raise HTTPException(404, "Protocolo não encontrado.")
     comentario = body.comentario.strip()
-    if not comentario:
-        raise HTTPException(422, "O comentário não pode estar vazio.")
+    if not comentario and not body.anexos:
+        raise HTTPException(422, "Informe um comentário ou anexe ao menos um arquivo.")
+
+    decoded_attachments = [
+        _decode_and_validate_attachment(anexo)
+        for anexo in body.anexos
+    ]
+
     usuarios_mencionaveis = {
         user.id: user for user in _usuarios_mencionaveis(db, p)
     }
@@ -900,8 +1027,33 @@ def comentar(
     texto_comentario = comentario.casefold()
     if any(f"@{usuario.nome}".casefold() not in texto_comentario for usuario in mencoes):
         raise HTTPException(400, "O comentário precisa conter o nome de cada pessoa mencionada.")
-    history = _registrar_historico(db, p, _user, "comment", comentario=comentario)
+
+    details = {"anexos": len(decoded_attachments)} if decoded_attachments else {}
+    history = _registrar_historico(
+        db,
+        p,
+        _user,
+        "comment",
+        details=details,
+        comentario=comentario or None,
+    )
     db.flush()
+
+    saved_attachments: list[ProtocolAttachment] = []
+    for filename, ctype, data in decoded_attachments:
+        att = ProtocolAttachment(
+            protocol_id=p.id,
+            history_id=history.id,
+            nome_arquivo=filename,
+            content_type=ctype,
+            tamanho_bytes=len(data),
+            conteudo=data,
+            criado_por_user_id=_user["id"],
+            criado_em=history.created_at,
+        )
+        db.add(att)
+        saved_attachments.append(att)
+
     for usuario in mencoes:
         db.add(MentionNotification(
             recipient_user_id=usuario.id,
@@ -909,9 +1061,14 @@ def comentar(
             created_at=history.created_at,
         ))
     db.commit()
+
+    anexo_suffix = (
+        f" ({len(saved_attachments)} anexo(s))"
+        if saved_attachments else ""
+    )
     background.add_task(manager.broadcast, {
         "tipo": "comentario_interno",
-        "mensagem": f"Novo comentário de {_user['nome']} no protocolo {p.numero}.",
+        "mensagem": f"Novo comentário de {_user['nome']} no protocolo {p.numero}{anexo_suffix}.",
         "protocolo": p.numero,
         "status": p.status,
         "departamentos": list(protocol_departments(p)),
@@ -920,4 +1077,6 @@ def comentar(
         "ator_nome": _user["nome"],
         "timestamp": _agora(),
     })
-    return history
+    out = ProtocoloHistoricoOut.model_validate(history)
+    out.anexos = [ProtocoloAnexoOut.model_validate(item) for item in saved_attachments]
+    return out

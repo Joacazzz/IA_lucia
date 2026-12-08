@@ -596,9 +596,24 @@ class ContextoRecuperadoOut(BaseModel):
     longo_prazo: list[MemorySearchHitOut] = Field(default_factory=list)
 
 
+class ProtocoloAnexoIn(BaseModel):
+    nome_arquivo: str = Field(min_length=1, max_length=255)
+    content_type: str = Field(min_length=3, max_length=100)
+    conteudo_base64: str = Field(min_length=4, max_length=7_500_000)
+
+
+class ProtocoloAnexoOut(ORM):
+    id: int
+    nome_arquivo: str
+    content_type: str
+    tamanho_bytes: int
+    criado_em: UtcDateTime
+
+
 class ProtocoloComentarioIn(BaseModel):
-    comentario: str = Field(min_length=1, max_length=5000)
+    comentario: str = Field(default="", max_length=5000)
     mencoes_user_ids: list[int] = Field(default_factory=list, max_length=50)
+    anexos: list[ProtocoloAnexoIn] = Field(default_factory=list, max_length=5)
 
     @field_validator("comentario")
     @classmethod
@@ -638,6 +653,7 @@ class ProtocoloHistoricoOut(ORM):
     from_state: Optional[str] = None
     to_state: Optional[str] = None
     created_at: UtcDateTime
+    anexos: list[ProtocoloAnexoOut] = Field(default_factory=list)
 
 
 # ── Dashboard ──

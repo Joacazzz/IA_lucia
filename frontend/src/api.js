@@ -69,6 +69,7 @@ async function request(path, { method = "GET", body, signal } = {}) {
 
 export const api = {
   get: async (path, opts) => (await request(path, opts)).json(),
+  blob: async (path, opts) => (await request(path, opts)).blob(),
   post: async (path, body) => (await request(path, { method: "POST", body })).json(),
   patch: async (path, body) => (await request(path, { method: "PATCH", body })).json(),
   del: async (path) => (await request(path, { method: "DELETE" })).json(),

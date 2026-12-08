@@ -187,5 +187,8 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
             "SELECT COUNT(*) FROM sessoes_snapshots"
         ).scalar_one() == 0
         assert connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM protocolo_anexos"
+        ).scalar_one() == 0
+        assert connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalar_one() == "0010_user_profile_status"
+        ).scalar_one() == "0011_comment_attachments"

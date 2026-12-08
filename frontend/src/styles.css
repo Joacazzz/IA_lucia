@@ -306,7 +306,33 @@ tr:hover td { background:var(--table-hover); }
 .protocol-detail-content .protocol-history { min-width:0; margin:0; padding:0 0 0 24px; border-top:0; border-left:1px solid var(--b); }
 .protocol-comment-form { display:grid; gap:8px; margin:12px 0 16px; }
 .protocol-comment-form .ft { min-height:150px; font-size:14px; }
-.protocol-comment-form .btn { justify-self:end; }
+.comment-actions-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.attachment-queue { display:flex; gap:8px; flex-wrap:wrap; }
+.attachment-chip {
+  display:flex; align-items:center; gap:8px; padding:6px 8px;
+  border-radius:10px; background:var(--bg3); border:1px solid var(--b2); max-width:240px;
+}
+.attachment-thumb { width:32px; height:32px; border-radius:6px; object-fit:cover; flex-shrink:0; }
+.attachment-pdf-badge, .attachment-kind {
+  display:inline-flex; align-items:center; justify-content:center;
+  min-width:34px; height:26px; padding:0 6px; border-radius:7px;
+  font:700 10px 'DM Mono',monospace; flex-shrink:0;
+}
+.attachment-pdf-badge, .attachment-kind.is-pdf { background:rgba(244,63,94,.14); color:#e11d48; }
+.attachment-kind.is-img { background:rgba(14,165,233,.15); color:#0284c7; }
+.attachment-chip-info { display:flex; flex-direction:column; min-width:0; flex:1; }
+.attachment-chip-name { font-size:12px; font-weight:500; color:var(--t); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.attachment-chip-size { font-size:10.5px; color:var(--t3); }
+.attachment-chip-remove { border:0; background:transparent; color:var(--t3); cursor:pointer; font-size:16px; padding:0 4px; line-height:1; }
+.attachment-chip-remove:hover { color:var(--red); }
+.history-attachments { display:grid; gap:6px; margin-top:10px; }
+.attachment-card {
+  display:flex; align-items:center; gap:10px; padding:8px 10px;
+  border-radius:10px; background:var(--bg3); border:1px solid var(--b); flex-wrap:wrap;
+}
+.attachment-preview-img-wrap { display:flex; justify-content:center; align-items:center; background:var(--bg3); border-radius:12px; padding:12px; }
+.attachment-preview-img { max-width:100%; max-height:68vh; border-radius:8px; object-fit:contain; }
+.attachment-preview-pdf { width:100%; height:70vh; border:1px solid var(--b); border-radius:10px; background:#fff; }
 .protocol-history-list { display:grid; gap:10px; margin-top:12px; padding-right:4px; }
 .protocol-history-pager { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:12px; font-size:12px; color:var(--t2); }
 .protocol-history-item { border:1px solid var(--b); border-radius:var(--r); padding:14px; }
