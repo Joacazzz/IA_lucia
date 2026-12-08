@@ -1,15 +1,30 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { api, WS_URL } from "../api";
 
-/** WebSocket autenticado, com reconexão exponencial e ping para manter a conexão viva. */
+/** WebSocket autenticado, com reconexão exponencial, ping e envio JSON. */
 export function useRealtime(token, onMessage, onStatus) {
   const handler = useRef(onMessage);
   const status = useRef(onStatus);
+  const socketRef = useRef(null);
   handler.current = onMessage;
   status.current = onStatus;
 
+  const sendJson = useCallback((payload) => {
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== 1) return false;
+    try {
+      ws.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   useEffect(() => {
-    if (!token) return;
+    if (!token) {
+      socketRef.current = null;
+      return;
+    }
     let ws, retry = 0, timer, ping, closed = false;
 
     const scheduleReconnect = () => {
@@ -21,6 +36,7 @@ export function useRealtime(token, onMessage, onStatus) {
         const { ticket } = await api.post("/auth/ws-ticket", {});
         if (closed) return;
         ws = new WebSocket(`${WS_URL}?ticket=${encodeURIComponent(ticket)}`);
+        socketRef.current = ws;
       } catch {
         status.current?.(false);
         scheduleReconnect();
@@ -37,6 +53,7 @@ export function useRealtime(token, onMessage, onStatus) {
       };
       ws.onclose = (event) => {
         clearInterval(ping);
+        if (socketRef.current === ws) socketRef.current = null;
         if (closed) return;
         status.current?.(false);
         if (event.code === 4401) {
@@ -56,7 +73,10 @@ export function useRealtime(token, onMessage, onStatus) {
       closed = true;
       clearTimeout(timer);
       clearInterval(ping);
+      if (socketRef.current === ws) socketRef.current = null;
       ws?.close();
     };
   }, [token]);
+
+  return sendJson;
 }

@@ -11,6 +11,7 @@ from sqlalchemy import select
 from .api.routers import (
     aprovacoes,
     auth,
+    chat,
     dashboard,
     departamentos,
     memoria,
@@ -26,6 +27,7 @@ from .db import database
 from .db.database import get_db
 from .db.models import User
 from .db.seed import init_db
+from .schemas import DirectMessageOut
 from .services.memory import MemoryService, short_term_memory, validate_scope_access
 from .services.realtime import manager
 from .services.sla_worker import run_sla_worker_loop
@@ -63,7 +65,7 @@ app.add_middleware(
     expose_headers=["X-Total-Count"],
 )
 
-for r in (auth, departamentos, protocolos, usuarios, dashboard, roles, notificacoes, aprovacoes, memoria):
+for r in (auth, departamentos, protocolos, usuarios, dashboard, roles, notificacoes, aprovacoes, memoria, chat):
     app.include_router(r.router)
 app.include_router(aprovacoes.workflows_router)
 app.include_router(memoria.admin_router)
@@ -96,22 +98,57 @@ async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
     if "protocolos.read" not in resolved_user.get("permissoes", []):
         await ws.close(code=4403)
         return
-    await manager.connect(
+    tenant_key = resolved_user.get("tenant_key") or "default"
+    became_online = await manager.connect(
         ws,
         is_admin=is_admin_or_master(resolved_user),
         departamento_chave=resolved_user.get("departamento_chave"),
         user_id=resolved_user["id"],
-        tenant_key=resolved_user.get("tenant_key") or "default",
+        tenant_key=tenant_key,
     )
+    if became_online:
+        await manager.broadcast_presence(
+            user_id=resolved_user["id"],
+            is_online=True,
+            tenant_key=tenant_key,
+        )
     try:
         while True:
-            raw_msg = await ws.receive_text()  # mantém a conexão; suporta "ping", "chat" e contexto efêmero
+            raw_msg = await ws.receive_text()  # suporta "ping", "dm_send", "chat" e "contexto_curto"
             if raw_msg.startswith("{"):
                 try:
                     data = json.loads(raw_msg)
                 except json.JSONDecodeError:
                     continue
-                if data.get("tipo") == "chat" and data.get("mensagem"):
+                msg_type = data.get("type") or data.get("tipo")
+                if msg_type == "dm_send":
+                    if "chat:internal_access" not in set(resolved_user.get("permissoes") or []):
+                        await ws.send_json({"tipo": "erro", "mensagem": "Você não possui acesso ao chat interno."})
+                        continue
+                    try:
+                        conv_id = int(data.get("conversation_id"))
+                    except (TypeError, ValueError):
+                        await ws.send_json({"tipo": "erro", "mensagem": "conversation_id inválido."})
+                        continue
+                    with database.SessionLocal() as ws_db:
+                        try:
+                            saved_msg, participant_ids = chat.persist_direct_message(
+                                ws_db,
+                                sender_user=resolved_user,
+                                conversation_id=conv_id,
+                                content=str(data.get("content") or ""),
+                            )
+                        except HTTPException as exc:
+                            await ws.send_json({"tipo": "erro", "mensagem": exc.detail})
+                            continue
+                    payload = {
+                        "tipo": "dm_message",
+                        "type": "dm_message",
+                        "conversation_id": conv_id,
+                        "message": DirectMessageOut.model_validate(saved_msg).model_dump(mode="json"),
+                    }
+                    await manager.send_to_users(participant_ids, payload)
+                elif msg_type == "chat" and data.get("mensagem"):
                     scope_type = data.get("scope_type") or "usuario"
                     scope_id = data.get("scope_id")
                     with database.SessionLocal() as ws_db:
@@ -128,7 +165,7 @@ async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
                             await ws.send_json({"tipo": "erro", "mensagem": exc.detail})
                             continue
                     await ws.send_json(sanitized_resp)
-                elif data.get("tipo") == "contexto_curto" and data.get("conteudo"):
+                elif msg_type == "contexto_curto" and data.get("conteudo"):
                     scope_type = data.get("scope_type") or "usuario"
                     scope_id = data.get("scope_id")
                     with database.SessionLocal() as ws_db:
@@ -140,7 +177,7 @@ async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
                             await ws.send_json({"tipo": "erro", "mensagem": exc.detail})
                             continue
                     item = short_term_memory.append(
-                        tenant_key=resolved_user.get("tenant_key") or "default",
+                        tenant_key=tenant_key,
                         user_id=resolved_user["id"],
                         scope_type=scope_type,
                         scope_id=normalized_id,
@@ -157,4 +194,10 @@ async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
     except WebSocketDisconnect:
         pass
     finally:
-        manager.disconnect(ws)
+        uid, disc_tenant, became_offline = manager.disconnect(ws)
+        if became_offline and uid is not None:
+            await manager.broadcast_presence(
+                user_id=uid,
+                is_online=False,
+                tenant_key=disc_tenant or tenant_key,
+            )

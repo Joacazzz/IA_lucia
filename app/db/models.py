@@ -383,3 +383,69 @@ class WSTicket(Base):
     digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     email: Mapped[str] = mapped_column(String(320), index=True)
     expires_at: Mapped[dt.datetime] = mapped_column(DateTime, index=True)
+
+
+class ChatConversation(Base):
+    __tablename__ = "chat_conversations"
+    __table_args__ = (
+        Index("ix_chat_conv_tenant_last_msg", "tenant_key", "last_message_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_key: Mapped[str] = mapped_column(
+        String(60), default="default", server_default="default", nullable=False, index=True
+    )
+    type: Mapped[str] = mapped_column(String(20), default="DIRECT", index=True)
+    dm_key: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True, index=True)
+    name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    last_message_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class ChatParticipant(Base):
+    __tablename__ = "chat_participants"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "user_id", name="uq_chat_participant_conv_user"),
+        Index("ix_chat_participants_user_conv", "user_id", "conversation_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("chat_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    joined_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    last_read_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class DirectMessage(Base):
+    __tablename__ = "direct_messages"
+    __table_args__ = (
+        Index("ix_direct_messages_conv_created_id", "conversation_id", "created_at", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("chat_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    sender_user_id: Mapped[int] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    sender_nome: Mapped[str] = mapped_column(String(200), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    converted_protocol_numero: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)

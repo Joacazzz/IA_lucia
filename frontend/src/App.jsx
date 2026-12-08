@@ -7,6 +7,7 @@ import { useToast } from "./components/Toasts";
 import { useRealtime } from "./hooks/useRealtime";
 import { createId } from "./utils/id";
 import Aprovacoes from "./pages/Aprovacoes";
+import Chat from "./pages/Chat";
 import Departamentos from "./pages/Departamentos";
 import Memoria from "./pages/Memoria";
 import Mencoes from "./pages/Mencoes";
@@ -23,6 +24,7 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 const TITLES = {
   dashboard: "Visão geral",
   protocolos: "Protocolos",
+  chat: "Chat interno",
   aprovacoes: "Aprovações",
   memoria: "Memória contextual",
   departamentos: "Departamentos",
@@ -78,6 +80,26 @@ function saveNotificationState(email, state) {
   }
 }
 
+function playChatPing() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.08);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.22);
+    osc.onended = () => ctx.close().catch(() => {});
+  } catch { /* áudio bloqueado pelo navegador */ }
+}
+
 export default function App() {
   const toast = useToast();
   const [theme, setTheme] = useState(readThemePreference);
@@ -87,7 +109,13 @@ export default function App() {
   const [deptos, setDeptos] = useState([]);
   const [abertos, setAbertos] = useState(0);
   const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [unreadChat, setUnreadChat] = useState(0);
+  const [lastChatEvent, setLastChatEvent] = useState(null);
   const [unreadMentions, setUnreadMentions] = useState(0);
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const userIdRef = useRef(user?.id);
+  userIdRef.current = user?.id;
   const [focusProtocolNumber, setFocusProtocolNumber] = useState(null);
   const [senhaModalAberto, setSenhaModalAberto] = useState(false);
   const notificationEmail = user?.email || "";
@@ -197,6 +225,23 @@ export default function App() {
     return () => controller.abort();
   }, [token, refreshKey, can]);
 
+  useEffect(() => {
+    if (!token || API_CONFIG_ERROR || !can("chat:internal_access")) {
+      setUnreadChat(0);
+      return;
+    }
+    const controller = new AbortController();
+    api.get("/chat/conversations", { signal: controller.signal })
+      .then((list) => {
+        const total = Array.isArray(list)
+          ? list.reduce((sum, item) => sum + (item.unread_count || 0), 0)
+          : 0;
+        setUnreadChat(total);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [token, can]);
+
   // Coalesce event bursts, but don't postpone refresh indefinitely during a stream.
   const timer = useRef(null);
   const scheduleRealtimeRefresh = useCallback(() => {
@@ -207,6 +252,18 @@ export default function App() {
     }, 500);
   }, []);
   const onEvent = useCallback((ev) => {
+    const evType = ev.type || ev.tipo;
+    if (evType === "chat_presence" || evType === "dm_message" || evType === "dm_converted") {
+      setLastChatEvent({ ...ev, _nonce: createId() });
+      if (evType === "dm_message" && ev.message && ev.message.sender_user_id !== userIdRef.current) {
+        if (pageRef.current !== "chat") {
+          setUnreadChat((count) => count + 1);
+          playChatPing();
+          toast(`${ev.message.sender_nome}: ${ev.message.content.slice(0, 80)}`, "info");
+        }
+      }
+      return;
+    }
     const updated = {
       notifications: [
         { ...ev, id: createId() },
@@ -229,7 +286,7 @@ export default function App() {
     if (timer.current !== null) clearTimeout(timer.current);
   }, []);
 
-  useRealtime(
+  const wsSend = useRealtime(
     !API_CONFIG_ERROR && can("protocolos.read") ? token : null,
     onEvent,
     onRealtimeStatus,
@@ -262,6 +319,7 @@ export default function App() {
   const nav = [
     { id: "dashboard", icon: "◈", label: "Dashboard", permissions: ["metrics:read", "dashboard.read"], group: "Operação" },
     { id: "protocolos", icon: "📋", label: "Protocolos", permissions: ["protocol:own", "protocol:queue", "protocolos.read"], badge: abertos || null, group: "Operação" },
+    { id: "chat", icon: "💬", label: "Chat", permissions: ["chat:internal_access"], notif: unreadChat || null, group: "Operação" },
     { id: "aprovacoes", icon: "✓", label: "Aprovações", permissions: ["protocol:approve", "aprovacoes.read"], notif: pendingApprovals || null, group: "Operação" },
     { id: "mencoes", icon: "@", label: "Menções", permissions: ["protocolos.read", "protocol:own"], notif: unreadMentions || null, group: "Operação" },
     { id: "notificacoes", icon: "🔔", label: "Notificações", permissions: ["protocolos.read", "protocol:own"], notif: unread || null, group: "Operação" },
@@ -368,6 +426,17 @@ export default function App() {
             {page === "dashboard" && canAny("metrics:read", "dashboard.read") && <Dashboard deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} theme={theme} />}
           </Suspense>
             {page === "protocolos" && canAny("protocol:own", "protocol:queue", "protocolos.read") && <Protocolos deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} onChanged={bump} permissions={user?.permissoes || []} user={user} focusProtocolNumber={focusProtocolNumber} onProtocolFocused={clearFocusProtocol} />}
+            {page === "chat" && can("chat:internal_access") && (
+              <Chat
+                user={user}
+                deptos={deptos}
+                wsSend={wsSend}
+                lastChatEvent={lastChatEvent}
+                onUnreadChange={setUnreadChat}
+                onOpenProtocol={openMentionedProtocol}
+                onProtocolCreated={bump}
+              />
+            )}
             {page === "aprovacoes" && canAny("protocol:approve", "aprovacoes.read") && (
               <Aprovacoes
                 canDecide={canAny("protocol:approve", "aprovacoes.decide")}

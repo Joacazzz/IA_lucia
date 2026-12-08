@@ -190,5 +190,14 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
             "SELECT COUNT(*) FROM protocolo_anexos"
         ).scalar_one() == 0
         assert connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM chat_conversations"
+        ).scalar_one() == 0
+        assert connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM chat_participants"
+        ).scalar_one() == 0
+        assert connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM direct_messages"
+        ).scalar_one() == 0
+        assert connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalar_one() == "0011_comment_attachments"
+        ).scalar_one() == "0012_direct_chat"

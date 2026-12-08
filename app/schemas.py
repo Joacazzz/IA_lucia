@@ -631,6 +631,82 @@ class ContextoRecuperadoOut(BaseModel):
     longo_prazo: list[MemorySearchHitOut] = Field(default_factory=list)
 
 
+# ── Chat Direto Interno (DMs e Grupos) ──
+class ChatContactOut(BaseModel):
+    id: int
+    name: str
+    email: str
+    sector: Optional[str] = None
+    sector_key: Optional[str] = None
+    sector_icone: Optional[str] = None
+    role: str
+    role_nome: str = ""
+    foto_perfil: Optional[str] = None
+    status_presenca: PresenceStatus = "disponivel"
+    is_online: bool = False
+    online_status: Literal["ONLINE", "OCUPADO", "OFFLINE"] = "OFFLINE"
+
+
+class DirectMessageOut(ORM):
+    id: int
+    conversation_id: int
+    sender_user_id: int
+    sender_nome: str
+    content: str
+    converted_protocol_numero: Optional[str] = None
+    created_at: UtcDateTime
+
+
+class ChatConversationOut(BaseModel):
+    id: int
+    type: Literal["DIRECT", "GROUP"]
+    name: Optional[str] = None
+    display_name: str
+    participants: list[ChatContactOut] = Field(default_factory=list)
+    last_message: Optional[DirectMessageOut] = None
+    last_message_at: UtcDateTime
+    unread_count: int = 0
+
+
+class ChatGroupCreateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    participant_ids: list[int] = Field(min_length=1, max_length=30)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_group_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("participant_ids")
+    @classmethod
+    def unique_participants(cls, value):
+        return list(dict.fromkeys(value))
+
+
+class ChatMessageIn(BaseModel):
+    content: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def strip_content(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class ChatMessagePageOut(BaseModel):
+    items: list[DirectMessageOut] = Field(default_factory=list)
+    has_more: bool = False
+    next_before: Optional[int] = None
+
+
+class ChatConvertProtocolIn(BaseModel):
+    message_ids: list[int] = Field(default_factory=list, max_length=50)
+    departamento_origem_chave: Optional[str] = None
+    departamento_chave: str
+    departamento_proximo_chave: Optional[str] = None
+    descricao: str = Field(min_length=1, max_length=10_000)
+    critico: bool = False
+
+
 class ProtocoloAnexoIn(BaseModel):
     nome_arquivo: str = Field(min_length=1, max_length=255)
     content_type: str = Field(min_length=3, max_length=100)
