@@ -1,8 +1,9 @@
 import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy import select
@@ -12,6 +13,7 @@ from .api.routers import (
     auth,
     dashboard,
     departamentos,
+    memoria,
     notificacoes,
     protocolos,
     roles,
@@ -19,9 +21,11 @@ from .api.routers import (
 )
 from .core.config import settings
 from .core.security import consume_ws_ticket, resolve_user
+from .db import database
 from .db.database import get_db
 from .db.models import User
 from .db.seed import init_db
+from .services.memory import short_term_memory, validate_scope_access
 from .services.realtime import manager
 from .services.sla_worker import run_sla_worker_loop
 
@@ -58,7 +62,7 @@ app.add_middleware(
     expose_headers=["X-Total-Count"],
 )
 
-for r in (auth, departamentos, protocolos, usuarios, dashboard, roles, notificacoes, aprovacoes):
+for r in (auth, departamentos, protocolos, usuarios, dashboard, roles, notificacoes, aprovacoes, memoria):
     app.include_router(r.router)
 app.include_router(aprovacoes.workflows_router)
 
@@ -95,10 +99,42 @@ async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
         is_admin=resolved_user.get("papel") == "admin",
         departamento_chave=resolved_user.get("departamento_chave"),
         user_id=resolved_user["id"],
+        tenant_key=resolved_user.get("tenant_key") or "default",
     )
     try:
         while True:
-            await ws.receive_text()  # mantém a conexão; o cliente envia "ping" periódico
+            raw_msg = await ws.receive_text()  # mantém a conexão; suporta "ping" e contexto efêmero
+            if raw_msg.startswith("{"):
+                try:
+                    data = json.loads(raw_msg)
+                except json.JSONDecodeError:
+                    continue
+                if data.get("tipo") == "contexto_curto" and data.get("conteudo"):
+                    scope_type = data.get("scope_type") or "usuario"
+                    scope_id = data.get("scope_id")
+                    with database.SessionLocal() as ws_db:
+                        try:
+                            normalized_id, _, _ = validate_scope_access(
+                                ws_db, resolved_user, scope_type, scope_id
+                            )
+                        except HTTPException as exc:
+                            await ws.send_json({"tipo": "erro", "mensagem": exc.detail})
+                            continue
+                    item = short_term_memory.append(
+                        tenant_key=resolved_user.get("tenant_key") or "default",
+                        user_id=resolved_user["id"],
+                        scope_type=scope_type,
+                        scope_id=normalized_id,
+                        role=data.get("role") if data.get("role") in {"user", "assistant", "system"} else "user",
+                        conteudo=str(data["conteudo"])[:4000],
+                        canal="websocket",
+                    )
+                    await ws.send_json({
+                        "tipo": "contexto_curto_salvo",
+                        "id": item["id"],
+                        "scope_type": item["scope_type"],
+                        "scope_id": item["scope_id"],
+                    })
     except WebSocketDisconnect:
         pass
     finally:

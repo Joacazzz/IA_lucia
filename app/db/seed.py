@@ -58,12 +58,14 @@ def _seed_roles(db) -> None:
                         "usuarios.update",
                         "aprovacoes.read",
                         "aprovacoes.decide",
+                        "memoria.read",
+                        "memoria.write",
                     }
                     missing = required.difference(role.permissoes)
                     if missing:
                         role.permissoes = [*role.permissoes, *sorted(missing)]
                 elif chave == "atendente":
-                    required = {"aprovacoes.read"}
+                    required = {"aprovacoes.read", "memoria.read", "memoria.write"}
                     missing = required.difference(role.permissoes)
                     if missing:
                         role.permissoes = [*role.permissoes, *sorted(missing)]

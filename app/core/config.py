@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     ALERT_WEBHOOK_SECRET: str = ""
     REQUIRE_APPROVAL_FOR_CONFIG_CHANGES: bool = False
 
+    # Memória contextual (curto prazo efêmero vs longo prazo persistente).
+    MEMORY_SHORT_TERM_TTL_SECONDS: int = 3600
+    MEMORY_SHORT_TERM_MAX_ITEMS: int = 40
+    MEMORY_EMBEDDING_DIMS: int = 64
+
     @model_validator(mode="after")
     def _validar(self):
         if self.DATABASE_URL.startswith("postgres://"):

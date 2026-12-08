@@ -8,6 +8,7 @@ import { useRealtime } from "./hooks/useRealtime";
 import { createId } from "./utils/id";
 import Aprovacoes from "./pages/Aprovacoes";
 import Departamentos from "./pages/Departamentos";
+import Memoria from "./pages/Memoria";
 import Mencoes from "./pages/Mencoes";
 import Notificacoes from "./pages/Notificacoes";
 import Protocolos from "./pages/Protocolos";
@@ -21,6 +22,7 @@ const TITLES = {
   dashboard: "Visão geral",
   protocolos: "Protocolos",
   aprovacoes: "Aprovações",
+  memoria: "Memória contextual",
   departamentos: "Departamentos",
   notificacoes: "Notificações",
   mencoes: "Menções",
@@ -254,6 +256,7 @@ export default function App() {
     { id: "dashboard", icon: "◈", label: "Dashboard", permission: "dashboard.read" },
     { id: "protocolos", icon: "📋", label: "Protocolos", permission: "protocolos.read", badge: abertos || null },
     { id: "aprovacoes", icon: "✓", label: "Aprovações", permission: "aprovacoes.read", notif: pendingApprovals || null },
+    { id: "memoria", icon: "🧠", label: "Memória", permission: "memoria.read" },
     { id: "departamentos", icon: "🏢", label: "Departamentos", permission: "departamentos.read" },
     { id: "roles", icon: "🔐", label: "Roles e permissões", permission: "roles.read", sector: true },
     { id: "usuarios", icon: "👥", label: "Usuários", permission: "usuarios.read" },
@@ -349,6 +352,15 @@ export default function App() {
                 canScanSla={can("departamentos.update")}
                 refreshKey={refreshKey}
                 onChanged={bump}
+                onOpenProtocol={openMentionedProtocol}
+              />
+            )}
+            {page === "memoria" && can("memoria.read") && (
+              <Memoria
+                deptos={deptos}
+                user={user}
+                canWrite={can("memoria.write")}
+                refreshKey={refreshKey}
                 onOpenProtocol={openMentionedProtocol}
               />
             )}

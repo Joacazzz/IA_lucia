@@ -27,6 +27,7 @@ from ...schemas import (
     AprovacaoOut,
     SlaScanOut,
 )
+from ...services.memory import generate_protocol_snapshot
 from ...services.realtime import manager
 from ...services.sla_worker import dispatch_webhook, scan_deadlines_and_escalate
 
@@ -176,6 +177,8 @@ def aprovar(
             },
             created_at=agora,
         )
+        if protocol.workflow_state == "CONCLUIDO":
+            generate_protocol_snapshot(db, protocol, actor=user, gatilho="encerrado")
         ws_events.extend(result.ws_events)
 
     elif approval.acao == "notificacao_externa":

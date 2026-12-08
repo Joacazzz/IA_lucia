@@ -40,6 +40,7 @@ from ...schemas import (
     WorkflowExecucaoOut,
     WorkflowState,
 )
+from ...services.memory import generate_protocol_snapshot
 from ...services.realtime import manager
 
 router = APIRouter(prefix="/protocolos", tags=["Protocolos"])
@@ -255,6 +256,7 @@ def criar(
     agora = utcnow()
     p = Protocol(
         numero=None,
+        tenant_key=_user.get("tenant_key") or "default",
         departamento_origem_chave=origem,
         departamento_chave=body.departamento_chave,
         departamento_proximo_chave=proximo,
@@ -371,6 +373,11 @@ def atualizar(
             trigger_type="user",
             motivo=campos.get("motivo"),
         )
+        if result.executed:
+            if result.protocol.workflow_state in {"AGUARDANDO_DADO", "BLOQUEADO"}:
+                generate_protocol_snapshot(db, result.protocol, actor=_user, gatilho="pausado")
+            elif result.protocol.workflow_state == "CONCLUIDO":
+                generate_protocol_snapshot(db, result.protocol, actor=_user, gatilho="encerrado")
         db.commit()
         for ev in result.ws_events:
             background.add_task(manager.broadcast, ev)
@@ -512,6 +519,8 @@ def atualizar(
                 from_state=old_workflow_state if event == "status_changed" else None,
                 to_state=p.workflow_state if event == "status_changed" else None,
             )
+        if p.workflow_state == "CONCLUIDO" and old_workflow_state != "CONCLUIDO":
+            generate_protocol_snapshot(db, p, actor=_user, gatilho="encerrado")
         db.commit()
 
         partes_mensagem = []
@@ -576,6 +585,11 @@ def transicionar_estado(
         trigger_source=body.trigger_source,
         motivo=body.motivo,
     )
+    if result.executed:
+        if result.protocol.workflow_state in {"AGUARDANDO_DADO", "BLOQUEADO"}:
+            generate_protocol_snapshot(db, result.protocol, actor=_user, gatilho="pausado")
+        elif result.protocol.workflow_state == "CONCLUIDO":
+            generate_protocol_snapshot(db, result.protocol, actor=_user, gatilho="encerrado")
     db.commit()
     for ev in result.ws_events:
         background.add_task(manager.broadcast, ev)
@@ -683,6 +697,11 @@ def executar_por_intencao(
         motivo=body.motivo or body.mensagem,
         extra_details=extra,
     )
+    if result.executed:
+        if result.protocol.workflow_state in {"AGUARDANDO_DADO", "BLOQUEADO"}:
+            generate_protocol_snapshot(db, result.protocol, actor=_user, gatilho="pausado")
+        elif result.protocol.workflow_state == "CONCLUIDO":
+            generate_protocol_snapshot(db, result.protocol, actor=_user, gatilho="encerrado")
     db.commit()
     for ev in result.ws_events:
         background.add_task(manager.broadcast, ev)

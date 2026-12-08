@@ -4,8 +4,10 @@ from ..db.models import Protocol
 
 
 def protocol_filter(user: dict):
+    tenant = user.get("tenant_key") or "default"
+    base = [Protocol.tenant_key == tenant]
     if user.get("papel") == "admin":
-        return []
+        return base
     department = user.get("departamento_chave")
     conditions = [Protocol.criado_por_user_id == user["id"]]
     if department:
@@ -13,7 +15,7 @@ def protocol_filter(user: dict):
         conditions.append(Protocol.departamento_chave == department)
         conditions.append(Protocol.departamento_proximo_chave == department)
         conditions.append(Protocol.departamento_anterior_chave == department)
-    return [or_(*conditions)]
+    return [*base, or_(*conditions)]
 
 
 def protocol_departments(protocol) -> set[str]:

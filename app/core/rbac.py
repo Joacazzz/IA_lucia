@@ -12,6 +12,8 @@ PERMISSIONS = (
     {"codigo": "roles.create", "descricao": "Criar roles"},
     {"codigo": "aprovacoes.read", "descricao": "Consultar pendências de aprovação"},
     {"codigo": "aprovacoes.decide", "descricao": "Aprovar ou rejeitar ações sensíveis"},
+    {"codigo": "memoria.read", "descricao": "Consultar memória contextual e snapshots"},
+    {"codigo": "memoria.write", "descricao": "Gravar memórias e consolidar snapshots"},
 )
 
 PERMISSION_CODES = frozenset(permission["codigo"] for permission in PERMISSIONS)
@@ -20,7 +22,9 @@ PERMISSION_WEIGHTS = {
     "dashboard.read": 1,
     "departamentos.read": 1,
     "protocolos.read": 2,
+    "memoria.read": 2,
     "protocolos.create": 3,
+    "memoria.write": 3,
     "protocolos.update": 4,
     "aprovacoes.read": 5,
     "departamentos.update": 10,
@@ -64,6 +68,8 @@ ROLE_DEFAULTS = {
             "aprovacoes.read",
             "dashboard.read",
             "departamentos.read",
+            "memoria.read",
+            "memoria.write",
             "protocolos.create",
             "protocolos.read",
             "protocolos.update",

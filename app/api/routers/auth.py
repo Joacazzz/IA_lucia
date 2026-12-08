@@ -89,7 +89,10 @@ def login(body: LoginIn, request: Request, db=Depends(get_db)):
     user = resolve_user(user, db)
     return {
         "access_token": create_token(
-            user["email"], user["papel"], user["auth_version"]
+            user["email"],
+            user["papel"],
+            user["auth_version"],
+            user.get("tenant_key") or "default",
         ),
         "token_type": "bearer",
         "user": UsuarioOut.model_validate(user),
@@ -131,7 +134,10 @@ def cadastro(body: CadastroIn, db=Depends(get_db)):
     resolved = resolve_user(user, db)
     return {
         "access_token": create_token(
-            resolved["email"], resolved["papel"], resolved["auth_version"]
+            resolved["email"],
+            resolved["papel"],
+            resolved["auth_version"],
+            resolved.get("tenant_key") or "default",
         ),
         "token_type": "bearer",
         "user": UsuarioOut.model_validate(resolved),

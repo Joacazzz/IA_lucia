@@ -315,6 +315,8 @@ export default function Protocolos({
             deptosByKey={deptosByKey}
             canUpdate={canUpdate && (isAdmin || user?.departamento_chave === protocol.departamento_chave)}
             canComment={canUpdate}
+            canReadMemory={permissions.includes("memoria.read")}
+            canWriteMemory={permissions.includes("memoria.write")}
             onClose={() => closeProtocolTab(protocol.numero)}
             onSaved={updateProtocolTab}
           />
@@ -328,7 +330,16 @@ export default function Protocolos({
   );
 }
 
-function DetalheProtocolo({ proto, deptosByKey, canUpdate, canComment, onClose, onSaved }) {
+function DetalheProtocolo({
+  proto,
+  deptosByKey,
+  canUpdate,
+  canComment,
+  canReadMemory,
+  canWriteMemory,
+  onClose,
+  onSaved,
+}) {
   const toast = useToast();
   const [status, setStatus] = useState(proto.status);
   const [descricao, setDescricao] = useState(proto.descricao || "");
@@ -349,7 +360,38 @@ function DetalheProtocolo({ proto, deptosByKey, canUpdate, canComment, onClose, 
   const [motivoWorkflow, setMotivoWorkflow] = useState("");
   const [intencaoSelecionada, setIntencaoSelecionada] = useState("");
   const [mensagemIntencao, setMensagemIntencao] = useState("");
+  const [ultimoSnapshot, setUltimoSnapshot] = useState(null);
   const commentRef = useRef(null);
+
+  useEffect(() => {
+    if (!canReadMemory) return undefined;
+    const ctrl = new AbortController();
+    api.get(
+      `/memoria/contexto?scope_type=protocolo&scope_id=${encodeURIComponent(proto.numero)}`,
+      { signal: ctrl.signal },
+    )
+      .then((ctx) => setUltimoSnapshot(ctx.ultimo_snapshot || null))
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [canReadMemory, proto.numero, historyKey]);
+
+  async function gerarSnapshotProtocolo() {
+    setSaving(true);
+    try {
+      const snap = await api.post("/memoria/snapshots", {
+        scope_type: "protocolo",
+        scope_id: proto.numero,
+        gatilho: "manual",
+        limpar_curto_prazo: true,
+      });
+      setUltimoSnapshot(snap);
+      toast(`Snapshot #${snap.id} gerado para retomada rápida.`);
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   useEffect(() => {
     setStatus(proto.status);
@@ -725,6 +767,50 @@ function DetalheProtocolo({ proto, deptosByKey, canUpdate, canComment, onClose, 
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {canReadMemory && (
+        <div className="workflow-box">
+          <div className="workflow-box-title">
+            <span>Snapshot de contexto (retomada rápida)</span>
+            {canWriteMemory && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={saving}
+                onClick={gerarSnapshotProtocolo}
+              >
+                Gerar snapshot agora
+              </button>
+            )}
+          </div>
+          {!ultimoSnapshot ? (
+            <div className="card-sub">
+              Nenhum snapshot ainda. Ao pausar (AGUARDANDO_DADO / BLOQUEADO) ou encerrar (CONCLUIDO), um resumo estruturado é gerado automaticamente.
+            </div>
+          ) : (
+            <div style={{ display: "grid", gap: 8, fontSize: 12.5 }}>
+              <div style={{ color: "var(--t)" }}>{ultimoSnapshot.resumo}</div>
+              {ultimoSnapshot.decisoes.length > 0 && (
+                <div>
+                  <strong>Decisões:</strong>{" "}
+                  <span>{ultimoSnapshot.decisoes.slice(0, 3).join(" · ")}</span>
+                </div>
+              )}
+              {ultimoSnapshot.pendencias.length > 0 && (
+                <div>
+                  <strong>Pendências:</strong>{" "}
+                  <span>{ultimoSnapshot.pendencias.join(" · ")}</span>
+                </div>
+              )}
+              {ultimoSnapshot.proximos_passos.length > 0 && (
+                <div>
+                  <strong>Próximos passos:</strong>{" "}
+                  <span>{ultimoSnapshot.proximos_passos.slice(0, 2).join(" · ")}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
       </section>
