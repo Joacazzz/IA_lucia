@@ -14,7 +14,10 @@ from ..db.models import Attendant, Department, Protocol, User
 _TABLES = {
     "usuarios": (
         User,
-        ("id", "nome", "email", "senha_hash", "papel", "departamento_chave", "ativo", "criado_em"),
+        (
+            "id", "nome", "sobrenome", "email", "telefone", "cpf",
+            "senha_hash", "papel", "departamento_chave", "ativo", "criado_em",
+        ),
     ),
     "departamentos": (
         Department,

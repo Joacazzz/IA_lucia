@@ -29,6 +29,43 @@ export function deptoLabel(deptosByKey, chave) {
   return d ? `${d.icone} ${d.nome}` : chave;
 }
 
+export function onlyDigits(value) {
+  return String(value || "").replace(/\D/g, "");
+}
+
+export function formatCpf(value) {
+  const digits = onlyDigits(value).slice(0, 11);
+  if (digits.length <= 3) return digits;
+  if (digits.length <= 6) return `${digits.slice(0, 3)}.${digits.slice(3)}`;
+  if (digits.length <= 9) return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6)}`;
+  return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`;
+}
+
+export function isValidCpf(value) {
+  const digits = onlyDigits(value);
+  if (digits.length !== 11 || /^(\d)\1{10}$/.test(digits)) return false;
+  for (const checkPos of [9, 10]) {
+    let total = 0;
+    for (let i = 0; i < checkPos; i += 1) {
+      total += Number(digits[i]) * (checkPos + 1 - i);
+    }
+    const expected = (total * 10) % 11 === 10 ? 0 : (total * 10) % 11;
+    if (Number(digits[checkPos]) !== expected) return false;
+  }
+  return true;
+}
+
+export function formatPhone(value) {
+  const digits = onlyDigits(value).slice(0, 11);
+  if (digits.length === 0) return "";
+  if (digits.length <= 2) return `(${digits}`;
+  if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
+  if (digits.length <= 10) {
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  }
+  return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+}
+
 export function useDebounced(value, ms = 300) {
   const [v, setV] = useState(value);
   useEffect(() => {

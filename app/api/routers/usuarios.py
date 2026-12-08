@@ -38,6 +38,8 @@ def criar(
 ):
     if db.scalar(select(User.id).where(User.email == body.email)):
         raise HTTPException(400, "E-mail já cadastrado.")
+    if body.cpf and db.scalar(select(User.id).where(User.cpf == body.cpf)):
+        raise HTTPException(400, "CPF já cadastrado.")
     if not db.scalar(
         select(Role.id).where(Role.chave == body.papel, Role.ativo.is_(True))
     ):
@@ -51,7 +53,10 @@ def criar(
         raise HTTPException(400, "Setor inválido ou inativo.")
     u = User(
         nome=body.nome,
+        sobrenome=body.sobrenome,
         email=body.email,
+        telefone=body.telefone,
+        cpf=body.cpf,
         senha_hash=hash_password(body.senha),
         papel=body.papel,
         departamento_chave=setor,
@@ -63,7 +68,7 @@ def criar(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(400, "E-mail já cadastrado.") from exc
+        raise HTTPException(400, "E-mail ou CPF já cadastrado.") from exc
     return resolve_user(u, db)
 
 
@@ -98,6 +103,10 @@ def atualizar(
         select(User.id).where(User.email == fields["email"], User.id != user_id)
     ):
         raise HTTPException(400, "E-mail já cadastrado.")
+    if fields.get("cpf") and db.scalar(
+        select(User.id).where(User.cpf == fields["cpf"], User.id != user_id)
+    ):
+        raise HTTPException(400, "CPF já cadastrado.")
     if "papel" in fields and not db.scalar(
         select(Role.id).where(Role.chave == fields["papel"], Role.ativo.is_(True))
     ):
@@ -166,7 +175,7 @@ def atualizar(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(400, "E-mail já cadastrado.") from exc
+        raise HTTPException(400, "E-mail ou CPF já cadastrado.") from exc
 
     if auth_changed:
         background.add_task(manager.disconnect_user, user.id)

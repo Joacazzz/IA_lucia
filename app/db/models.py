@@ -25,7 +25,10 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     nome: Mapped[str] = mapped_column(String(200))
+    sobrenome: Mapped[str | None] = mapped_column(String(120), nullable=True)
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    telefone: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    cpf: Mapped[str | None] = mapped_column(String(11), unique=True, index=True, nullable=True)
     senha_hash: Mapped[str] = mapped_column(String(255))
     papel: Mapped[str] = mapped_column(String(40), index=True)
     departamento_chave: Mapped[str | None] = mapped_column(String(40), nullable=True)

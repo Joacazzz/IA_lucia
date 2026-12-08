@@ -168,8 +168,8 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
         ).one()
         assert protocolo == ("rh", 7, "Ana", "Ana", "ana@example.com", 7, "Ana")
         assert connection.exec_driver_sql(
-            "SELECT auth_version FROM usuarios WHERE id = 7"
-        ).scalar_one() == 0
+            "SELECT auth_version, sobrenome, telefone, cpf FROM usuarios WHERE id = 7"
+        ).one() == (0, None, None, None)
         assert connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalar_one() == "0004_queue_mentions"
+        ).scalar_one() == "0005_user_registration"

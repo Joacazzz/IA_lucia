@@ -14,6 +14,39 @@ PERMISSIONS = (
 
 PERMISSION_CODES = frozenset(permission["codigo"] for permission in PERMISSIONS)
 
+PERMISSION_WEIGHTS = {
+    "dashboard.read": 1,
+    "departamentos.read": 1,
+    "protocolos.read": 2,
+    "protocolos.create": 3,
+    "protocolos.update": 4,
+    "departamentos.update": 10,
+    "usuarios.read": 10,
+    "roles.read": 10,
+    "usuarios.update": 20,
+    "usuarios.create": 20,
+    "roles.create": 20,
+}
+
+
+def role_permission_rank(role) -> tuple[int, int, int, str]:
+    perms = set(role.permissoes or [])
+    weights = [PERMISSION_WEIGHTS.get(code, 100) for code in perms]
+    return (
+        max(weights, default=0),
+        len(perms),
+        sum(weights),
+        role.chave,
+    )
+
+
+def get_lowest_permission_role(roles):
+    active_roles = [role for role in roles if getattr(role, "ativo", True)]
+    if not active_roles:
+        return None
+    return min(active_roles, key=role_permission_rank)
+
+
 ROLE_DEFAULTS = {
     "admin": {
         "nome": "Administrador",

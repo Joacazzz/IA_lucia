@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import Modal from "../components/Modal";
 import { useToast } from "../components/Toasts";
+import { formatCpf, formatPhone, onlyDigits } from "../utils";
 
 const EMPTY_FORM = {
   nome: "",
@@ -60,6 +61,8 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
     setEditForm({
       nome: account.nome,
       email: account.email,
+      telefone: account.telefone ? formatPhone(account.telefone) : "",
+      cpf: account.cpf ? formatCpf(account.cpf) : "",
       papel: account.papel,
       departamento_chave: account.departamento_chave || "",
     });
@@ -71,6 +74,8 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
     try {
       const payload = {
         ...editForm,
+        telefone: onlyDigits(editForm.telefone) || null,
+        cpf: onlyDigits(editForm.cpf) || null,
         departamento_chave: editForm.departamento_chave || null,
       };
       const updated = await api.patch(`/usuarios/${editing.id}`, payload);
@@ -116,14 +121,18 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
   }
 
   const query = busca.trim().toLocaleLowerCase();
+  const queryDigits = onlyDigits(busca);
   const usuariosFiltrados = usuarios.filter((account) => (
     !query || [
       account.nome,
       account.email,
+      account.telefone || "",
+      account.cpf || "",
       account.departamento_chave || "",
       deptos.find((department) => department.chave === account.departamento_chave)?.nome || "",
     ]
       .some((value) => value.toLocaleLowerCase().includes(query))
+      || (queryDigits && [account.telefone || "", account.cpf || ""].some((value) => value.includes(queryDigits)))
   ));
 
   async function resetPassword(event) {
@@ -176,6 +185,14 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
                   </span>
                 </div>
                 <p>{account.email}</p>
+                {(account.telefone || account.cpf) && (
+                  <div className="card-sub" style={{ marginBottom: 4 }}>
+                    {[
+                      account.telefone ? formatPhone(account.telefone) : null,
+                      account.cpf ? `CPF ${formatCpf(account.cpf)}` : null,
+                    ].filter(Boolean).join(" · ")}
+                  </div>
+                )}
                 <div className="card-sub">
                   {account.papel_nome || account.papel}
                   {account.departamento_chave ? ` · ${account.departamento_chave}` : " · Sem setor"}
@@ -267,6 +284,26 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
               <label className="fl" htmlFor="edit-user-email">E-mail *</label>
               <input id="edit-user-email" className="fi" type="email" required value={editForm.email}
                      onChange={(event) => setEditForm((current) => ({ ...current, email: event.target.value }))} />
+            </div>
+            <div className="g2">
+              <div className="fg">
+                <label className="fl" htmlFor="edit-user-phone">Telefone</label>
+                <input id="edit-user-phone" className="fi" type="tel" inputMode="numeric"
+                       placeholder="(11) 99999-9999" maxLength={15} value={editForm.telefone}
+                       onChange={(event) => setEditForm((current) => ({
+                         ...current,
+                         telefone: formatPhone(event.target.value),
+                       }))} />
+              </div>
+              <div className="fg">
+                <label className="fl" htmlFor="edit-user-cpf">CPF</label>
+                <input id="edit-user-cpf" className="fi" type="text" inputMode="numeric"
+                       placeholder="000.000.000-00" maxLength={14} value={editForm.cpf}
+                       onChange={(event) => setEditForm((current) => ({
+                         ...current,
+                         cpf: formatCpf(event.target.value),
+                       }))} />
+              </div>
             </div>
             <div className="fg">
               <label className="fl" htmlFor="edit-user-role">Role *</label>

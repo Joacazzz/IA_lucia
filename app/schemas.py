@@ -1,4 +1,5 @@
 import datetime as dt
+import re
 from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, field_validator
@@ -8,6 +9,40 @@ Status = Literal["Aberto", "Em andamento", "Resolvido", "Cancelado"]
 
 def _normalize_email(value):
     return value.strip().lower() if isinstance(value, str) else value
+
+
+def _strip_optional(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return cleaned or None
+    return value
+
+
+def _normalize_cpf(value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError("CPF inválido.")
+    digits = re.sub(r"\D", "", value)
+    if len(digits) != 11 or len(set(digits)) == 1:
+        raise ValueError("CPF inválido.")
+    for check_pos in (9, 10):
+        total = sum(int(digits[i]) * (check_pos + 1 - i) for i in range(check_pos))
+        expected = (total * 10) % 11
+        if expected == 10:
+            expected = 0
+        if int(digits[check_pos]) != expected:
+            raise ValueError("CPF inválido.")
+    return digits
+
+
+def _normalize_telefone(value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError("Informe um telefone válido com DDD.")
+    digits = re.sub(r"\D", "", value)
+    if len(digits) not in (10, 11):
+        raise ValueError("Informe um telefone válido com DDD (10 ou 11 dígitos).")
+    return digits
 
 
 def _utc_iso(v: Optional[dt.datetime]) -> Optional[str]:
@@ -38,6 +73,37 @@ class LoginIn(BaseModel):
         return _normalize_email(value)
 
 
+class CadastroIn(BaseModel):
+    nome: str = Field(min_length=1, max_length=80)
+    sobrenome: str = Field(min_length=1, max_length=120)
+    email: EmailStr
+    telefone: str = Field(min_length=10, max_length=25)
+    cpf: str = Field(min_length=11, max_length=20)
+    senha: str = Field(min_length=8, max_length=72)
+
+    @field_validator("nome", "sobrenome", mode="before")
+    @classmethod
+    def strip_name_parts(cls, value):
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value):
+        return _normalize_email(value)
+
+    @field_validator("telefone")
+    @classmethod
+    def validate_telefone(cls, value):
+        return _normalize_telefone(value)
+
+    @field_validator("cpf")
+    @classmethod
+    def validate_cpf(cls, value):
+        return _normalize_cpf(value)
+
+
 class WSTicketOut(BaseModel):
     ticket: str
     expires_in: int
@@ -51,7 +117,10 @@ class TrocarSenhaIn(BaseModel):
 class UsuarioOut(ORM):
     id: int
     nome: str
+    sobrenome: Optional[str] = None
     email: str
+    telefone: Optional[str] = None
+    cpf: Optional[str] = None
     papel: str
     papel_nome: str = ""
     departamento_chave: Optional[str] = None
@@ -61,7 +130,10 @@ class UsuarioOut(ORM):
 
 class UsuarioIn(BaseModel):
     nome: str
+    sobrenome: Optional[str] = Field(default=None, max_length=120)
     email: EmailStr
+    telefone: Optional[str] = None
+    cpf: Optional[str] = None
     senha: str = Field(min_length=8, max_length=72)
     papel: str = Field(default="atendente", min_length=2, max_length=40)
     departamento_chave: Optional[str] = None
@@ -71,10 +143,28 @@ class UsuarioIn(BaseModel):
     def normalize_email(cls, value):
         return _normalize_email(value)
 
+    @field_validator("sobrenome", "telefone", "cpf", mode="before")
+    @classmethod
+    def clean_optional_fields(cls, value):
+        return _strip_optional(value)
+
+    @field_validator("telefone")
+    @classmethod
+    def validate_optional_telefone(cls, value):
+        return _normalize_telefone(value) if value is not None else None
+
+    @field_validator("cpf")
+    @classmethod
+    def validate_optional_cpf(cls, value):
+        return _normalize_cpf(value) if value is not None else None
+
 
 class UsuarioUpdate(BaseModel):
     nome: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    sobrenome: Optional[str] = Field(default=None, max_length=120)
     email: Optional[EmailStr] = None
+    telefone: Optional[str] = None
+    cpf: Optional[str] = None
     papel: Optional[str] = Field(default=None, min_length=2, max_length=40)
     departamento_chave: Optional[str] = None
     ativo: Optional[bool] = None
@@ -83,6 +173,21 @@ class UsuarioUpdate(BaseModel):
     @classmethod
     def normalize_email(cls, value):
         return _normalize_email(value)
+
+    @field_validator("sobrenome", "telefone", "cpf", mode="before")
+    @classmethod
+    def clean_optional_fields(cls, value):
+        return _strip_optional(value)
+
+    @field_validator("telefone")
+    @classmethod
+    def validate_optional_telefone(cls, value):
+        return _normalize_telefone(value) if value is not None else None
+
+    @field_validator("cpf")
+    @classmethod
+    def validate_optional_cpf(cls, value):
+        return _normalize_cpf(value) if value is not None else None
 
 
 class UsuarioResetSenhaIn(BaseModel):

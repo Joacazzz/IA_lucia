@@ -36,7 +36,7 @@ export class ApiError extends Error {
 function errorMessage(body, fallback) {
   const d = body?.detail;
   if (typeof d === "string") return d;
-  if (Array.isArray(d)) return d.map((e) => e.msg).join("; ");
+  if (Array.isArray(d)) return d.map((e) => String(e.msg || "").replace(/^Value error,\s*/i, "")).join("; ");
   return fallback;
 }
 
@@ -61,7 +61,7 @@ async function request(path, { method = "GET", body, signal } = {}) {
   if (!res.ok) {
     const data = await res.json().catch(() => null);
     // Token expirado/inválido: volta para o login em vez de ficar com a tela quebrada.
-    if (res.status === 401 && path !== "/auth/login") onUnauthorized();
+    if (res.status === 401 && path !== "/auth/login" && path !== "/auth/cadastro") onUnauthorized();
     throw new ApiError(errorMessage(data, `Erro ${res.status}`), res.status);
   }
   return res;
@@ -79,4 +79,6 @@ export const api = {
   },
   login: async (email, password) =>
     (await request("/auth/login", { method: "POST", body: { email, password } })).json(),
+  register: async (payload) =>
+    (await request("/auth/cadastro", { method: "POST", body: payload })).json(),
 };

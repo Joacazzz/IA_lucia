@@ -7,7 +7,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
 
+from ...core.rbac import get_lowest_permission_role
 from ...core.security import (
     WS_TICKET_TTL_SECONDS,
     create_token,
@@ -19,8 +21,9 @@ from ...core.security import (
     verify_password,
 )
 from ...db.database import get_db
-from ...db.models import LoginAttempt, User
-from ...schemas import LoginIn, TrocarSenhaIn, UsuarioOut, WSTicketOut
+from ...db.documents import utcnow
+from ...db.models import LoginAttempt, Role, User
+from ...schemas import CadastroIn, LoginIn, TrocarSenhaIn, UsuarioOut, WSTicketOut
 from ...services.realtime import manager
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -90,6 +93,48 @@ def login(body: LoginIn, request: Request, db=Depends(get_db)):
         ),
         "token_type": "bearer",
         "user": UsuarioOut.model_validate(user),
+    }
+
+
+@router.post("/cadastro", status_code=201)
+def cadastro(body: CadastroIn, db=Depends(get_db)):
+    roles = list(db.scalars(select(Role).where(Role.ativo.is_(True))))
+    lowest_role = get_lowest_permission_role(roles)
+    if not lowest_role:
+        raise HTTPException(503, "Nenhuma role ativa disponível para cadastro.")
+
+    if db.scalar(select(User.id).where(User.email == body.email)):
+        raise HTTPException(409, "E-mail já cadastrado.")
+    if db.scalar(select(User.id).where(User.cpf == body.cpf)):
+        raise HTTPException(409, "CPF já cadastrado.")
+
+    nome_completo = f"{body.nome} {body.sobrenome}".strip()
+    user = User(
+        nome=nome_completo,
+        sobrenome=body.sobrenome,
+        email=body.email,
+        telefone=body.telefone,
+        cpf=body.cpf,
+        senha_hash=hash_password(body.senha),
+        papel=lowest_role.chave,
+        departamento_chave=None,
+        ativo=True,
+        criado_em=utcnow(),
+    )
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "E-mail ou CPF já cadastrado.") from exc
+
+    resolved = resolve_user(user, db)
+    return {
+        "access_token": create_token(
+            resolved["email"], resolved["papel"], resolved["auth_version"]
+        ),
+        "token_type": "bearer",
+        "user": UsuarioOut.model_validate(resolved),
     }
 
 
