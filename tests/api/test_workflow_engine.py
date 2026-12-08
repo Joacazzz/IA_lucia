@@ -396,3 +396,99 @@ def test_aprovacao_humana_para_acoes_sensiveis(client, auth):
 
     # Limpa SLA para não afetar outros testes
     assert client.patch("/departamentos/juridico", headers=auth, json={"sla_horas": None}).status_code == 200
+
+
+def test_arquivar_e_desarquivar_protocolos_encerrados(client, auth):
+    p = _criar_protocolo(client, auth, desc="Teste de arquivamento")
+    numero = p["numero"]
+
+    # Não pode arquivar protocolo ainda aberto
+    assert client.post(f"/protocolos/{numero}/arquivar", headers=auth, json={}).status_code == 409
+
+    # Conclui o protocolo e arquiva
+    assert client.post(
+        f"/protocolos/{numero}/transicoes",
+        headers=auth,
+        json={"para_estado": "CONCLUIDO"},
+    ).status_code == 200
+    arquivado = client.post(f"/protocolos/{numero}/arquivar", headers=auth, json={})
+    assert arquivado.status_code == 200, arquivado.text
+    assert arquivado.json()["arquivado"] is True
+    assert arquivado.json()["arquivado_em"] is not None
+
+    # Some da listagem padrão (ativos), aparece em arquivados e em todos
+    ativos = {item["numero"] for item in client.get("/protocolos?limit=200", headers=auth).json()}
+    somente_arq = {
+        item["numero"]
+        for item in client.get("/protocolos?arquivados=arquivados&limit=200", headers=auth).json()
+    }
+    todos = {
+        item["numero"]
+        for item in client.get("/protocolos?arquivados=todos&limit=200", headers=auth).json()
+    }
+    assert numero not in ativos
+    assert numero in somente_arq
+    assert numero in todos
+
+    # Restaura do arquivo
+    restaurado = client.post(f"/protocolos/{numero}/desarquivar", headers=auth, json={})
+    assert restaurado.status_code == 200
+    assert restaurado.json()["arquivado"] is False
+    ativos_depois = {item["numero"] for item in client.get("/protocolos?limit=200", headers=auth).json()}
+    assert numero in ativos_depois
+
+
+def test_admin_com_setor_prioriza_protocolos_do_proprio_setor(client, auth):
+    # Cria admin pertencente ao setor 'compras'
+    created = client.post(
+        "/usuarios",
+        headers=auth,
+        json={
+            "nome": "Admin Compras",
+            "email": "admin-compras-prio@example.com",
+            "senha": "senha-segura-123",
+            "papel": "admin",
+            "departamento_chave": "compras",
+        },
+    )
+    assert created.status_code == 201, created.text
+    tok = client.post(
+        "/auth/login",
+        json={"email": "admin-compras-prio@example.com", "password": "senha-segura-123"},
+    ).json()["access_token"]
+    admin_compras = {"Authorization": f"Bearer {tok}"}
+
+    # Cria um protocolo mais antigo de 'compras' e depois um mais recente de outro setor
+    p_compras = _criar_protocolo(
+        client,
+        auth,
+        desc="Protocolo do setor do admin",
+        origem="suporte",
+        depto="compras",
+    )
+    p_outro = _criar_protocolo(
+        client,
+        auth,
+        desc="Protocolo mais recente de outro setor",
+        origem="rh",
+        depto="financeiro",
+    )
+
+    lista = client.get("/protocolos?limit=200", headers=admin_compras).json()
+    numeros = [item["numero"] for item in lista]
+    assert p_compras["numero"] in numeros
+    assert p_outro["numero"] in numeros
+    assert numeros.index(p_compras["numero"]) < numeros.index(p_outro["numero"])
+
+    # Todos os protocolos de 'compras' vêm antes dos protocolos de outros setores
+    def is_compras(item):
+        return "compras" in {
+            item["departamento_chave"],
+            item["departamento_origem_chave"],
+            item.get("departamento_proximo_chave"),
+        }
+
+    flags = [is_compras(item) for item in lista]
+    first_non_own = flags.index(False) if False in flags else len(flags)
+    assert all(flags[:first_non_own])
+    assert not any(flags[first_non_own:])

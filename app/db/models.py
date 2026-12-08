@@ -160,6 +160,10 @@ class Protocol(Base):
     stalled_alert_sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     resolvido_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     cancelado_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    arquivado: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", index=True
+    )
+    arquivado_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class ProtocolHistory(Base):

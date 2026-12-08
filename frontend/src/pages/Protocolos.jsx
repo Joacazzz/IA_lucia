@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import Modal from "../components/Modal";
 import { useToast } from "../components/Toasts";
 import {
   StatusBadge,
-  STATUSES,
   TRIGGER_LABELS,
   WORKFLOW_STATES,
   WORKFLOW_TRANSITIONS,
@@ -16,6 +15,31 @@ import {
 
 const PAGE_SIZE = 25;
 const HISTORY_PAGE_SIZE = 20;
+
+const STATE_DOT_COLOR = {
+  ABERTO: "var(--amb)",
+  AGUARDANDO_DADO: "var(--pur)",
+  EM_EXECUCAO: "var(--acc)",
+  BLOQUEADO: "var(--red)",
+  CONCLUIDO: "var(--grn)",
+};
+
+function isProtocolClosed(p) {
+  return (
+    p.workflow_state === "CONCLUIDO"
+    || p.status === "Resolvido"
+    || p.status === "Cancelado"
+  );
+}
+
+function belongsToDepartment(p, deptKey) {
+  if (!deptKey) return false;
+  return (
+    p.departamento_chave === deptKey
+    || p.departamento_origem_chave === deptKey
+    || p.departamento_proximo_chave === deptKey
+  );
+}
 
 export default function Protocolos({
   deptos,
@@ -29,8 +53,8 @@ export default function Protocolos({
 }) {
   const toast = useToast();
   const [fDepto, setFDepto] = useState("");
-  const [fStatus, setFStatus] = useState("");
-  const [fWorkflowState, setFWorkflowState] = useState("");
+  const [fEstado, setFEstado] = useState("");
+  const [fArquivados, setFArquivados] = useState("ativos");
   const [fAtrasados, setFAtrasados] = useState(false);
   const [ordenacao, setOrdenacao] = useState("atualizacao");
   const [meus, setMeus] = useState(false);
@@ -40,17 +64,20 @@ export default function Protocolos({
   const [data, setData] = useState({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [archivingNumber, setArchivingNumber] = useState(null);
   const [protocolTabs, setProtocolTabs] = useState([]);
   const [activeProtocolNumber, setActiveProtocolNumber] = useState(null);
   const [novo, setNovo] = useState(false);
+
   const canCreate = permissions.includes("protocolos.create");
   const canUpdate = permissions.includes("protocolos.update");
   const isAdmin = user?.papel === "admin";
+  const adminDept = isAdmin ? user?.departamento_chave : null;
 
   const openProtocolTab = useCallback((protocol) => {
     setProtocolTabs((tabs) => (
       tabs.some((tab) => tab.numero === protocol.numero)
-        ? tabs
+        ? tabs.map((tab) => (tab.numero === protocol.numero ? protocol : tab))
         : [...tabs, protocol]
     ));
     setActiveProtocolNumber(protocol.numero);
@@ -75,16 +102,26 @@ export default function Protocolos({
   }
 
   // Mudou filtro → volta para a primeira página.
-  useEffect(() => { setPage(0); }, [fDepto, fStatus, fWorkflowState, fAtrasados, ordenacao, q, meus]);
+  useEffect(() => {
+    setPage(0);
+  }, [fDepto, fEstado, fArquivados, fAtrasados, ordenacao, q, meus]);
 
   useEffect(() => {
     const ctrl = new AbortController();
-    const params = new URLSearchParams({ limit: PAGE_SIZE, offset: page * PAGE_SIZE });
+    const params = new URLSearchParams({
+      limit: String(PAGE_SIZE),
+      offset: String(page * PAGE_SIZE),
+      arquivados: fArquivados,
+      ordenar: ordenacao,
+      priorizar_meu_setor: "true",
+    });
     if (fDepto) params.set("departamento", fDepto);
-    if (fStatus) params.set("status", fStatus);
-    if (fWorkflowState) params.set("workflow_state", fWorkflowState);
+    if (fEstado === "Cancelado") {
+      params.set("status", "Cancelado");
+    } else if (fEstado) {
+      params.set("workflow_state", fEstado);
+    }
     if (fAtrasados) params.set("atrasados", "true");
-    params.set("ordenar", ordenacao);
     if (meus) params.set("meus", "true");
     if (q) params.set("q", q);
     setLoading(true);
@@ -96,7 +133,7 @@ export default function Protocolos({
         setLoading(false);
       });
     return () => ctrl.abort();
-  }, [fDepto, fStatus, fWorkflowState, fAtrasados, ordenacao, meus, q, page, refreshKey, toast]);
+  }, [fDepto, fEstado, fArquivados, fAtrasados, ordenacao, meus, q, page, refreshKey, toast]);
 
   useEffect(() => {
     if (!focusProtocolNumber) return undefined;
@@ -114,16 +151,57 @@ export default function Protocolos({
     return () => { active = false; };
   }, [focusProtocolNumber, onProtocolFocused, openProtocolTab, toast]);
 
+  async function toggleArchive(protocol) {
+    setArchivingNumber(protocol.numero);
+    try {
+      const action = protocol.arquivado ? "desarquivar" : "arquivar";
+      const updated = await api.post(`/protocolos/${encodeURIComponent(protocol.numero)}/${action}`, {});
+      toast(updated.arquivado
+        ? `Protocolo ${updated.numero} arquivado.`
+        : `Protocolo ${updated.numero} restaurado do arquivo.`);
+      updateProtocolTab(updated);
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setArchivingNumber(null);
+    }
+  }
+
+  const shouldSplitAdminSector = Boolean(adminDept && !fDepto);
+  const { ownSectorItems, otherSectorItems } = useMemo(() => {
+    if (!shouldSplitAdminSector) {
+      return { ownSectorItems: [], otherSectorItems: data.items };
+    }
+    const own = [];
+    const others = [];
+    for (const item of data.items) {
+      if (belongsToDepartment(item, adminDept)) {
+        own.push(item);
+      } else {
+        others.push(item);
+      }
+    }
+    return { ownSectorItems: own, otherSectorItems: others };
+  }, [data.items, adminDept, shouldSplitAdminSector]);
+
   const pages = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
 
   async function exportarCsv() {
     setExporting(true);
     try {
-      const params = new URLSearchParams({ limit: "200", offset: "0" });
+      const params = new URLSearchParams({
+        limit: "200",
+        offset: "0",
+        arquivados: fArquivados,
+        ordenar: ordenacao,
+      });
       if (fDepto) params.set("departamento", fDepto);
-      if (fStatus) params.set("status", fStatus);
+      if (fEstado === "Cancelado") {
+        params.set("status", "Cancelado");
+      } else if (fEstado) {
+        params.set("workflow_state", fEstado);
+      }
       if (fAtrasados) params.set("atrasados", "true");
-      params.set("ordenar", ordenacao);
       if (meus) params.set("meus", "true");
       if (q) params.set("q", q);
       const rows = [];
@@ -141,7 +219,9 @@ export default function Protocolos({
         ["Origem", (item) => deptoLabel(deptosByKey, item.departamento_origem_chave)],
         ["Destino", (item) => deptoLabel(deptosByKey, item.departamento_chave)],
         ["Responsável", (item) => item.responsavel_nome],
+        ["Estado", (item) => item.workflow_state || item.status],
         ["Status", (item) => item.status],
+        ["Arquivado", (item) => (item.arquivado ? "Sim" : "Não")],
         ["Descrição", (item) => item.descricao],
         ["Última atualização", (item) => item.atualizado_em],
         ["Data de abertura", (item) => item.criado_em],
@@ -154,7 +234,7 @@ export default function Protocolos({
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `protocolos-filtrados-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.download = `protocolos-${fArquivados}-${new Date().toISOString().slice(0, 10)}.csv`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast(`${rows.length} protocolo(s) exportado(s).`);
@@ -165,9 +245,102 @@ export default function Protocolos({
     }
   }
 
+  const canArchiveProtocol = (p) => (
+    canUpdate
+    && isProtocolClosed(p)
+    && (isAdmin || user?.departamento_chave === p.departamento_chave)
+  );
+
+  function renderTable(items) {
+    return (
+      <table style={{ opacity: loading ? 0.6 : 1 }}>
+        <thead>
+          <tr>
+            <th>Protocolo</th>
+            <th>Fluxo</th>
+            <th>Responsável</th>
+            <th>Estado</th>
+            <th>Prazo / Atualização</th>
+            <th style={{ width: 150 }}></th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((p) => {
+            const closed = isProtocolClosed(p);
+            const late = !closed && p.sla_due_at && new Date(p.sla_due_at) < new Date();
+            return (
+              <tr key={p.numero} className="protocol-row" onClick={() => openProtocolTab(p)}>
+                <td>
+                  <div className="cell-primary">
+                    <span className="mono">{p.numero}</span>
+                    {p.critico && <span className="critical-tag">Crítico</span>}
+                    {p.arquivado && <span className="trigger-pill">Arquivado</span>}
+                  </div>
+                  <div className="protocol-desc-preview">{p.descricao || "Sem descrição"}</div>
+                </td>
+                <td>
+                  <span className="depto-tag">
+                    {deptoLabel(deptosByKey, p.departamento_origem_chave)} → {deptoLabel(deptosByKey, p.departamento_chave)}
+                  </span>
+                  <div className="cell-sub">Por {p.criado_por_nome || "—"}</div>
+                </td>
+                <td>
+                  <span style={{ color: p.responsavel_nome ? "var(--t)" : "var(--t3)" }}>
+                    {p.responsavel_nome || "Sem atribuição"}
+                  </span>
+                </td>
+                <td>
+                  {p.status === "Cancelado"
+                    ? <StatusBadge status="Cancelado" />
+                    : <WorkflowStateBadge state={p.workflow_state} />}
+                </td>
+                <td>
+                  <div>
+                    {p.sla_due_at ? (
+                      closed ? <span className="cell-sub">Encerrado</span> : (
+                        late
+                          ? <span className="sla-late">{p.escalonado_em ? "Escalonado" : "Atrasado"}</span>
+                          : <span>{fmtDate(p.sla_due_at)}</span>
+                      )
+                    ) : (p.escalonado_em ? <span className="sla-late">Escalonado</span> : <span className="cell-sub">Sem SLA</span>)}
+                  </div>
+                  <div className="cell-sub">Atu. {fmtDate(p.atualizado_em)}</div>
+                </td>
+                <td onClick={(event) => event.stopPropagation()}>
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => openProtocolTab(p)}
+                    >
+                      Abrir
+                    </button>
+                    {canArchiveProtocol(p) && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        disabled={archivingNumber === p.numero}
+                        title={p.arquivado ? "Restaurar do arquivo" : "Arquivar protocolo encerrado"}
+                        onClick={() => toggleArchive(p)}
+                      >
+                        {archivingNumber === p.numero
+                          ? "…"
+                          : p.arquivado ? "Restaurar" : "Arquivar"}
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    );
+  }
+
   return (
     <>
-      <div className="protocol-tab-strip" role="tablist" aria-label="Abas de protocolos">
+      <div className="protocol-tab-strip" role="tablist" aria-label="Janelas de protocolos abertas">
         <button
           className="protocol-tab-button"
           id="protocol-list-tab"
@@ -178,7 +351,7 @@ export default function Protocolos({
           onClick={() => setActiveProtocolNumber(null)}
         >
           <span aria-hidden="true">▤</span>
-          Protocolos
+          Lista de protocolos
         </button>
         {protocolTabs.map((protocol) => (
           <div
@@ -195,12 +368,17 @@ export default function Protocolos({
               aria-controls={`protocol-panel-${protocol.numero}`}
               onClick={() => setActiveProtocolNumber(protocol.numero)}
             >
+              <span
+                className="tab-state-dot"
+                style={{ background: STATE_DOT_COLOR[protocol.workflow_state] || "var(--acc)" }}
+                aria-hidden="true"
+              />
               <span className="mono">{protocol.numero}</span>
             </button>
             <button
               className="protocol-tab-close"
               type="button"
-              aria-label={`Fechar aba do protocolo ${protocol.numero}`}
+              aria-label={`Fechar janela do protocolo ${protocol.numero}`}
               onClick={() => closeProtocolTab(protocol.numero)}
             >
               ×
@@ -218,84 +396,151 @@ export default function Protocolos({
       >
         <div className="card-hd">
           <div>
-            <div className="card-title">{meus ? "Meus protocolos" : "Protocolos"}</div>
-            <div className="card-sub">{data.total} registro(s)</div>
+            <div className="card-title">
+              {fArquivados === "arquivados" ? "Protocolos arquivados" : (meus ? "Meus protocolos" : "Protocolos")}
+            </div>
+            <div className="card-sub">
+              {data.total} registro(s)
+              {shouldSplitAdminSector && (
+                <> · Priorizando seu setor ({deptoLabel(deptosByKey, adminDept)})</>
+              )}
+            </div>
           </div>
           <div className="filters">
-            <button className="btn btn-ghost btn-sm" onClick={exportarCsv} disabled={exporting || loading || data.total === 0}>
-              {exporting ? "Exportando..." : "Exportar CSV"}
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={exportarCsv}
+              disabled={exporting || loading || data.total === 0}
+            >
+              {exporting ? "Exportando…" : "Exportar CSV"}
             </button>
-            <button className={`btn btn-sm ${meus ? "btn-primary" : "btn-ghost"}`} onClick={() => setMeus((value) => !value)}>
-              {meus ? "Ver todos" : "Meus protocolos"}
+            {canCreate && (
+              <button className="btn btn-primary btn-sm" onClick={() => setNovo(true)}>
+                + Novo protocolo
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="protocol-toolbar">
+          <div className="protocol-toolbar-row">
+            <div className="segmented-pills" role="group" aria-label="Visualização de arquivo">
+              <button
+                type="button"
+                className={`segmented-pill ${fArquivados === "ativos" ? "active" : ""}`}
+                onClick={() => setFArquivados("ativos")}
+              >
+                Ativos
+              </button>
+              <button
+                type="button"
+                className={`segmented-pill ${fArquivados === "arquivados" ? "active" : ""}`}
+                onClick={() => setFArquivados("arquivados")}
+              >
+                Arquivados
+              </button>
+            </div>
+            <button
+              type="button"
+              className={`btn btn-sm ${meus ? "btn-primary" : "btn-ghost"}`}
+              aria-pressed={meus}
+              onClick={() => setMeus((value) => !value)}
+            >
+              Meus
             </button>
-            <input className="input" placeholder="Buscar descrição ou nº…" value={busca} onChange={(e) => setBusca(e.target.value)} />
+            <button
+              type="button"
+              className={`btn btn-sm ${fAtrasados ? "btn-primary" : "btn-ghost"}`}
+              aria-pressed={fAtrasados}
+              onClick={() => setFAtrasados((value) => !value)}
+            >
+              Atrasados
+            </button>
+          </div>
+
+          <div className="protocol-toolbar-row">
+            <input
+              className="input protocol-search"
+              type="search"
+              placeholder="Buscar por número ou descrição…"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+            />
             <select className="select" value={fDepto} onChange={(e) => setFDepto(e.target.value)}>
-              <option value="">Todos os deptos</option>
+              <option value="">Todos os setores</option>
               {deptos.map((d) => <option key={d.chave} value={d.chave}>{d.nome}</option>)}
             </select>
-            <select className="select" value={fStatus} onChange={(e) => setFStatus(e.target.value)}>
-              <option value="">Todos os status</option>
-              {STATUSES.map((s) => <option key={s}>{s}</option>)}
-            </select>
-            <select className="select" aria-label="Filtrar por estado do workflow" value={fWorkflowState}
-                    onChange={(e) => setFWorkflowState(e.target.value)}>
+            <select
+              className="select"
+              aria-label="Filtrar por estado"
+              value={fEstado}
+              onChange={(e) => setFEstado(e.target.value)}
+            >
               <option value="">Todos os estados</option>
               {WORKFLOW_STATES.map((state) => <option key={state} value={state}>{state}</option>)}
+              <option value="Cancelado">Cancelado</option>
             </select>
-            <button className={`btn btn-sm ${fAtrasados ? "btn-primary" : "btn-ghost"}`}
-                    aria-pressed={fAtrasados} onClick={() => setFAtrasados((value) => !value)}>
-              {fAtrasados ? "Só atrasados" : "Filtrar atrasados"}
-            </button>
-            <select className="select" aria-label="Ordenar protocolos" value={ordenacao}
-                    onChange={(event) => setOrdenacao(event.target.value)}>
-              <option value="atualizacao">Atualizados recentemente</option>
+            <select
+              className="select"
+              aria-label="Ordenar protocolos"
+              value={ordenacao}
+              onChange={(event) => setOrdenacao(event.target.value)}
+            >
+              <option value="atualizacao">Mais recentes</option>
               <option value="sla">SLA mais próximo</option>
             </select>
-            {canCreate && <button className="btn btn-primary btn-sm" onClick={() => setNovo(true)}>+ Novo</button>}
           </div>
         </div>
 
         {loading && data.items.length === 0 ? (
           <div className="loading-line">Carregando…</div>
         ) : data.items.length === 0 ? (
-          <div className="empty"><div className="empty-icon">📋</div><div className="empty-text">Nenhum protocolo encontrado</div></div>
+          <div className="empty">
+            <div className="empty-icon">{fArquivados === "arquivados" ? "📦" : "📋"}</div>
+            <div className="empty-text">
+              {fArquivados === "arquivados"
+                ? "Nenhum protocolo arquivado encontrado."
+                : "Nenhum protocolo encontrado com os filtros atuais."}
+            </div>
+          </div>
+        ) : shouldSplitAdminSector ? (
+          <div>
+            <div className="sector-group-hd sector-group-hd-own">
+              <span>Meu setor · {deptoLabel(deptosByKey, adminDept)}</span>
+              <span className="sector-group-count">{ownSectorItems.length}</span>
+            </div>
+            {ownSectorItems.length > 0 ? (
+              renderTable(ownSectorItems)
+            ) : (
+              <div className="sector-group-empty">
+                Nenhum protocolo do seu setor neste filtro.
+              </div>
+            )}
+
+            {otherSectorItems.length > 0 && (
+              <>
+                <div className="sector-group-hd">
+                  <span>Demais setores</span>
+                  <span className="sector-group-count">{otherSectorItems.length}</span>
+                </div>
+                {renderTable(otherSectorItems)}
+              </>
+            )}
+          </div>
         ) : (
-          <table style={{ opacity: loading ? 0.6 : 1 }}>
-            <thead><tr><th>Número</th><th>Aberto por</th><th>Origem → destino</th><th>Responsável</th><th>Estado</th><th>SLA</th><th>Atualizado</th><th>Data</th><th></th></tr></thead>
-            <tbody>
-              {data.items.map((p) => (
-                <tr key={p.numero}>
-                  <td>
-                    <span className="mono">{p.numero}</span>
-                    {p.critico && <span className="critical-tag" style={{ marginLeft: 6 }}>Crítico</span>}
-                  </td>
-                  <td style={{ color: "var(--t)" }}>{p.criado_por_nome || "—"}</td>
-                  <td><span className="depto-tag">{deptoLabel(deptosByKey, p.departamento_origem_chave)} → {deptoLabel(deptosByKey, p.departamento_chave)}</span></td>
-                  <td>{p.responsavel_nome || "—"}</td>
-                  <td>
-                    <WorkflowStateBadge state={p.workflow_state} />
-                  </td>
-                  <td>{p.sla_due_at ? (
-                    ["Resolvido", "Cancelado"].includes(p.status) ? "Encerrado" : (
-                      new Date(p.sla_due_at) < new Date()
-                        ? <span className="sla-late">{p.escalonado_em ? "Escalonado" : "Atrasado"}</span>
-                        : fmtDate(p.sla_due_at)
-                    )
-                  ) : (p.escalonado_em ? <span className="sla-late">Escalonado</span> : "—")}</td>
-                  <td>{fmtDate(p.atualizado_em)}</td>
-                  <td>{fmtDate(p.criado_em)}</td>
-                  <td><button className="btn btn-ghost btn-sm" onClick={() => openProtocolTab(p)}>Abrir</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          renderTable(data.items)
         )}
+
         {data.total > PAGE_SIZE && (
           <div className="pager">
             <span>Página {page + 1} de {pages}</span>
             <div className="pager-btns">
-              <button className="btn btn-ghost btn-sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>← Anterior</button>
-              <button className="btn btn-ghost btn-sm" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>Próxima →</button>
+              <button className="btn btn-ghost btn-sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+                ← Anterior
+              </button>
+              <button className="btn btn-ghost btn-sm" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>
+                Próxima →
+              </button>
             </div>
           </div>
         )}
@@ -319,12 +564,20 @@ export default function Protocolos({
             canWriteMemory={permissions.includes("memoria.write")}
             onClose={() => closeProtocolTab(protocol.numero)}
             onSaved={updateProtocolTab}
+            onToggleArchive={() => toggleArchive(protocol)}
+            archiving={archivingNumber === protocol.numero}
           />
         </div>
       ))}
+
       {novo && canCreate && (
-        <ModalNovo deptos={deptos} user={user} isAdmin={isAdmin} onClose={() => setNovo(false)}
-                   onCreated={() => { setNovo(false); onChanged(); }} />
+        <ModalNovo
+          deptos={deptos}
+          user={user}
+          isAdmin={isAdmin}
+          onClose={() => setNovo(false)}
+          onCreated={() => { setNovo(false); onChanged(); }}
+        />
       )}
     </>
   );
@@ -339,9 +592,11 @@ function DetalheProtocolo({
   canWriteMemory,
   onClose,
   onSaved,
+  onToggleArchive,
+  archiving,
 }) {
   const toast = useToast();
-  const [status, setStatus] = useState(proto.status);
+  const [innerTab, setInnerTab] = useState("fluxo");
   const [descricao, setDescricao] = useState(proto.descricao || "");
   const [responsavelId, setResponsavelId] = useState(String(proto.responsavel_user_id ?? ""));
   const [responsaveis, setResponsaveis] = useState([]);
@@ -356,7 +611,7 @@ function DetalheProtocolo({
   const [comentario, setComentario] = useState("");
   const [historyKey, setHistoryKey] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [confirmarCancelamento, setConfirmarCancelamento] = useState(null);
+  const [confirmarCancelamento, setConfirmarCancelamento] = useState(false);
   const [motivoWorkflow, setMotivoWorkflow] = useState("");
   const [intencaoSelecionada, setIntencaoSelecionada] = useState("");
   const [mensagemIntencao, setMensagemIntencao] = useState("");
@@ -364,40 +619,9 @@ function DetalheProtocolo({
   const commentRef = useRef(null);
 
   useEffect(() => {
-    if (!canReadMemory) return undefined;
-    const ctrl = new AbortController();
-    api.get(
-      `/memoria/contexto?scope_type=protocolo&scope_id=${encodeURIComponent(proto.numero)}`,
-      { signal: ctrl.signal },
-    )
-      .then((ctx) => setUltimoSnapshot(ctx.ultimo_snapshot || null))
-      .catch(() => {});
-    return () => ctrl.abort();
-  }, [canReadMemory, proto.numero, historyKey]);
-
-  async function gerarSnapshotProtocolo() {
-    setSaving(true);
-    try {
-      const snap = await api.post("/memoria/snapshots", {
-        scope_type: "protocolo",
-        scope_id: proto.numero,
-        gatilho: "manual",
-        limpar_curto_prazo: true,
-      });
-      setUltimoSnapshot(snap);
-      toast(`Snapshot #${snap.id} gerado para retomada rápida.`);
-    } catch (error) {
-      toast(error.message, "error");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  useEffect(() => {
-    setStatus(proto.status);
     setDescricao(proto.descricao || "");
     setResponsavelId(String(proto.responsavel_user_id ?? ""));
-  }, [proto.status, proto.descricao, proto.responsavel_user_id, proto.workflow_state]);
+  }, [proto.descricao, proto.responsavel_user_id, proto.workflow_state]);
 
   useEffect(() => {
     if (!canUpdate) return;
@@ -436,6 +660,18 @@ function DetalheProtocolo({
   useEffect(() => {
     setHistoryPage(0);
   }, [proto.numero]);
+
+  useEffect(() => {
+    if (!canReadMemory) return undefined;
+    const ctrl = new AbortController();
+    api.get(
+      `/memoria/contexto?scope_type=protocolo&scope_id=${encodeURIComponent(proto.numero)}`,
+      { signal: ctrl.signal },
+    )
+      .then((ctx) => setUltimoSnapshot(ctx.ultimo_snapshot || null))
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [canReadMemory, proto.numero, historyKey]);
 
   useEffect(() => {
     if (!canComment) return;
@@ -494,35 +730,14 @@ function DetalheProtocolo({
       ))
       .slice(0, 6);
 
-  async function adicionarComentario() {
-    if (!comentario.trim()) return;
-    setSaving(true);
-    try {
-      const mencoesUserIds = selectedMentions
-        .filter((mentioned) => comentario.toLocaleLowerCase().includes(
-          `@${mentioned.nome}`.toLocaleLowerCase(),
-        ))
-        .map((mentioned) => mentioned.id);
-      await api.post(`/protocolos/${proto.numero}/comentarios`, {
-        comentario,
-        mencoes_user_ids: mencoesUserIds,
-      });
-      setComentario("");
-      setSelectedMentions([]);
-      setHistoryPage(0);
-      setHistoryKey((key) => key + 1);
-      toast("Comentário interno adicionado");
-    } catch (e) {
-      toast(e.message, "error");
-    } finally {
-      setSaving(false);
-    }
-  }
+  const hasFieldChanges = (
+    descricao !== (proto.descricao || "")
+    || responsavelId !== String(proto.responsavel_user_id ?? "")
+  );
 
-  async function salvar() {
+  async function salvarCampos() {
     const body = {};
-    if (status !== proto.status) body.status = status;
-    if (descricao !== proto.descricao) body.descricao = descricao;
+    if (descricao !== (proto.descricao || "")) body.descricao = descricao;
     if (responsavelId !== String(proto.responsavel_user_id ?? "")) {
       body.responsavel_user_id = responsavelId ? Number(responsavelId) : null;
     }
@@ -531,30 +746,26 @@ function DetalheProtocolo({
       return;
     }
     if (!Object.keys(body).length) return;
-    if (body.status === "Cancelado") {
-      setConfirmarCancelamento(body);
-      return;
-    }
-    await persistirAlteracoes(body);
+    await persistirPatch(body);
   }
 
-  async function persistirAlteracoes(body) {
+  async function persistirPatch(body) {
     setConfirmarCancelamento(false);
     setSaving(true);
     try {
-      const updatedProtocol = await api.patch(`/protocolos/${proto.numero}`, body);
-      if (updatedProtocol && updatedProtocol.executado === false && updatedProtocol.aprovacao_pendente) {
-        toast(updatedProtocol.mensagem || "Enviado para aprovação humana.", "info");
+      const updated = await api.patch(`/protocolos/${proto.numero}`, body);
+      if (updated && updated.executado === false && updated.aprovacao_pendente) {
+        toast(updated.mensagem || "Enviado para aprovação humana.", "info");
         setHistoryKey((key) => key + 1);
-        onSaved(updatedProtocol.protocolo || proto);
+        onSaved(updated.protocolo || proto);
       } else {
         toast("Protocolo atualizado");
         setHistoryKey((key) => key + 1);
-        onSaved(updatedProtocol);
+        onSaved(updated);
       }
-      setSaving(false);
     } catch (e) {
       toast(e.message, "error");
+    } finally {
       setSaving(false);
     }
   }
@@ -612,139 +823,309 @@ function DetalheProtocolo({
     }
   }
 
-  const row = (k, v) => <div className="detail-row"><span className="dk">{k}</span><span className="dv">{v}</span></div>;
+  async function gerarSnapshotProtocolo() {
+    setSaving(true);
+    try {
+      const snap = await api.post("/memoria/snapshots", {
+        scope_type: "protocolo",
+        scope_id: proto.numero,
+        gatilho: "manual",
+        limpar_curto_prazo: true,
+      });
+      setUltimoSnapshot(snap);
+      toast(`Snapshot #${snap.id} gerado para retomada rápida.`);
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function adicionarComentario() {
+    if (!comentario.trim()) return;
+    setSaving(true);
+    try {
+      const mencoesUserIds = selectedMentions
+        .filter((mentioned) => comentario.toLocaleLowerCase().includes(
+          `@${mentioned.nome}`.toLocaleLowerCase(),
+        ))
+        .map((mentioned) => mentioned.id);
+      await api.post(`/protocolos/${proto.numero}/comentarios`, {
+        comentario,
+        mencoes_user_ids: mencoesUserIds,
+      });
+      setComentario("");
+      setSelectedMentions([]);
+      setHistoryPage(0);
+      setHistoryKey((key) => key + 1);
+      toast("Comentário interno adicionado");
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const eventLabels = {
     created: "Protocolo criado",
     status_changed: "Status alterado",
-    workflow_transition: "Transição da máquina de estados",
+    workflow_transition: "Estado alterado",
     description_updated: "Descrição atualizada",
     assigned: "Responsável atribuído",
     unassigned: "Responsável removido",
-    department_handoff: "Encaminhado para o próximo setor",
+    department_handoff: "Encaminhado de setor",
     comment: "Comentário interno",
-    approval_requested: "Aprovação humana solicitada",
-    approval_approved: "Aprovação humana concedida",
-    approval_rejected: "Aprovação humana rejeitada",
-    external_notification_sent: "Notificação externa disparada",
-    sla_warning: "Alerta preventivo de SLA",
-    sla_escalated: "Escalonamento por estouro de SLA",
-    protocol_stalled: "Alerta de protocolo parado",
+    approval_requested: "Aprovação solicitada",
+    approval_approved: "Aprovação concedida",
+    approval_rejected: "Aprovação rejeitada",
+    external_notification_sent: "Notificação externa",
+    sla_warning: "Alerta pré-SLA",
+    sla_escalated: "Escalonamento SLA",
+    protocol_stalled: "Protocolo parado",
     criticality_changed: "Criticidade alterada",
+    archived: "Protocolo arquivado",
+    unarchived: "Protocolo restaurado",
   };
+
   const currentWorkflowState = proto.workflow_state || "ABERTO";
   const nextStates = WORKFLOW_TRANSITIONS[currentWorkflowState] || [];
+  const closed = isProtocolClosed(proto);
 
   return (
     <div className="card protocol-detail-page">
       <div className="protocol-detail-header">
-        <div className="card-title">Protocolo <span className="mono">{proto.numero}</span></div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div className="card-title">
+            Protocolo <span className="mono">{proto.numero}</span>
+          </div>
+          {proto.status === "Cancelado"
+            ? <StatusBadge status="Cancelado" />
+            : <WorkflowStateBadge state={currentWorkflowState} />}
+          {proto.critico && <span className="critical-tag">Crítico</span>}
+          {proto.arquivado && <span className="trigger-pill">Arquivado</span>}
+        </div>
         <div className="protocol-detail-actions">
-          <button className="btn btn-ghost btn-sm" onClick={confirmarCancelamento ? () => setConfirmarCancelamento(false) : onClose} disabled={saving}>
-            {confirmarCancelamento ? "Voltar" : "Fechar aba"}
+          {canUpdate && hasFieldChanges && (
+            <button className="btn btn-primary btn-sm" onClick={salvarCampos} disabled={saving}>
+              {saving ? "Salvando…" : "Salvar alterações"}
+            </button>
+          )}
+          {canUpdate && closed && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={onToggleArchive}
+              disabled={archiving || saving}
+            >
+              {archiving ? "…" : proto.arquivado ? "Restaurar do arquivo" : "Arquivar"}
+            </button>
+          )}
+          <button className="btn btn-ghost btn-sm" onClick={onClose} disabled={saving}>
+            Fechar janela
           </button>
-        {canUpdate && confirmarCancelamento ? (
-          <button className="btn btn-danger btn-sm" onClick={() => persistirAlteracoes(confirmarCancelamento)} disabled={saving}>
-            {saving ? "Cancelando..." : "Confirmar cancelamento"}
-          </button>
-        ) : canUpdate && <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>
-          {saving
-            ? "Salvando…"
-            : status === "Resolvido" && proto.departamento_proximo_chave
-              ? "Resolver etapa e encaminhar"
-              : "Salvar alterações"}
-        </button>}
         </div>
       </div>
+
       <div className="protocol-detail-content">
-      {confirmarCancelamento && <div className="api-banner" role="alert">
-        Confirma o cancelamento deste protocolo? O histórico será mantido.
-      </div>}
-      <section className="protocol-detail-fields">
-      {row("Aberto por", proto.criado_por_nome || "—")}
-      {row("Origem", deptoLabel(deptosByKey, proto.departamento_origem_chave))}
-      {row("Setor atual", deptoLabel(deptosByKey, proto.departamento_chave))}
-      {proto.departamento_anterior_chave
-        && row("Etapa anterior", deptoLabel(deptosByKey, proto.departamento_anterior_chave))}
-      {proto.departamento_proximo_chave
-        && row("Próximo setor", deptoLabel(deptosByKey, proto.departamento_proximo_chave))}
-      {row("Abertura", fmtDate(proto.criado_em))}
-      {row("Atualização", fmtDate(proto.atualizado_em))}
-      {row("Descri\u00e7\u00e3o", canUpdate ? (<textarea aria-label="Descri\u00e7\u00e3o do protocolo" className="ft" maxLength={10000} value={descricao} onChange={(event) => setDescricao(event.target.value)} />) : (<span style={{ whiteSpace: "pre-wrap" }}>{proto.descricao}</span>))}
-      {row("Responsável", canUpdate ? (
-        <select className="fs" value={responsavelId} onChange={(e) => setResponsavelId(e.target.value)} style={{ width: "auto" }}>
-          <option value="">Sem atribuição</option>
-          {proto.responsavel_user_id && !responsaveis.some((a) => a.id === proto.responsavel_user_id) && (
-            <option value={proto.responsavel_user_id}>{proto.responsavel_nome || "Usuário atual (inativo)"}</option>
-          )}
-          {responsaveis.map((responsavel) => <option key={responsavel.id} value={responsavel.id}>{responsavel.nome}</option>)}
-        </select>
-      ) : proto.responsavel_nome || "—")}
-      {row("Status", canUpdate && !["Resolvido", "Cancelado"].includes(proto.status) ? (
-        <select className="fs" value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: "auto" }}>
-          {STATUSES.map((s) => <option key={s}>{s}</option>)}
-        </select>
-      ) : proto.status)}
-      {row("Estado", (
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <WorkflowStateBadge state={currentWorkflowState} />
-          {proto.critico && <span className="critical-tag">Crítico · exige aprovação p/ encerrar</span>}
-          {proto.escalonado_em && <span className="sla-late">Escalonado em {fmtDate(proto.escalonado_em)}</span>}
-        </span>
-      ))}
-      {proto.bloqueio_motivo && row("Motivo atual", proto.bloqueio_motivo)}
-      {proto.departamento_proximo_chave && canUpdate && (
-        <div className="queue-handoff-hint">
-          Ao resolver esta etapa, o protocolo será encaminhado automaticamente para{" "}
-          <strong>{deptoLabel(deptosByKey, proto.departamento_proximo_chave)}</strong>.
-        </div>
-      )}
-      {canUpdate && (
-        <div className="workflow-box">
-          <div className="workflow-box-title">
-            <span>Máquina de estados (transições auditáveis)</span>
-            <WorkflowStateBadge state={currentWorkflowState} />
+        {confirmarCancelamento && (
+          <div className="api-banner" role="alert" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+            <span>Confirma o cancelamento deste protocolo? O histórico será preservado.</span>
+            <div className="filters">
+              <button className="btn btn-ghost btn-sm" onClick={() => setConfirmarCancelamento(false)} disabled={saving}>
+                Voltar
+              </button>
+              <button
+                className="btn btn-danger btn-sm"
+                onClick={() => persistirPatch({ status: "Cancelado" })}
+                disabled={saving}
+              >
+                {saving ? "Cancelando…" : "Confirmar cancelamento"}
+              </button>
+            </div>
           </div>
-          {nextStates.length === 0 ? (
-            <div className="card-sub">Estado terminal alcançado (CONCLUIDO). Nenhuma transição adicional permitida.</div>
-          ) : (
-            <>
-              <input
-                className="fi"
-                type="text"
-                maxLength={500}
-                placeholder="Motivo da transição (opcional — recomendado para BLOQUEADO / AGUARDANDO_DADO)…"
-                value={motivoWorkflow}
-                onChange={(event) => setMotivoWorkflow(event.target.value)}
+        )}
+
+        <section className="protocol-detail-fields">
+          <div className="meta-grid">
+            <div className="meta-item">
+              <span className="dk">Fluxo de setores</span>
+              <span className="dv">
+                {deptoLabel(deptosByKey, proto.departamento_origem_chave)} →{" "}
+                <strong>{deptoLabel(deptosByKey, proto.departamento_chave)}</strong>
+                {proto.departamento_proximo_chave && (
+                  <> → {deptoLabel(deptosByKey, proto.departamento_proximo_chave)}</>
+                )}
+              </span>
+            </div>
+            <div className="meta-item">
+              <span className="dk">Aberto por</span>
+              <span className="dv">{proto.criado_por_nome || "—"}</span>
+            </div>
+            <div className="meta-item">
+              <span className="dk">Abertura / Atualização</span>
+              <span className="dv">{fmtDate(proto.criado_em)} · {fmtDate(proto.atualizado_em)}</span>
+            </div>
+            <div className="meta-item">
+              <span className="dk">SLA</span>
+              <span className="dv">
+                {proto.sla_due_at ? (
+                  closed ? "Encerrado" : (
+                    new Date(proto.sla_due_at) < new Date()
+                      ? <span className="sla-late">{proto.escalonado_em ? "Escalonado" : "Atrasado"} ({fmtDate(proto.sla_due_at)})</span>
+                      : fmtDate(proto.sla_due_at)
+                  )
+                ) : "Não configurado"}
+              </span>
+            </div>
+          </div>
+
+          <div className="fg" style={{ marginTop: 14 }}>
+            <label className="fl" htmlFor={`resp-${proto.numero}`}>Responsável</label>
+            {canUpdate ? (
+              <select
+                id={`resp-${proto.numero}`}
+                className="fs"
+                value={responsavelId}
+                onChange={(e) => setResponsavelId(e.target.value)}
+              >
+                <option value="">Sem atribuição</option>
+                {proto.responsavel_user_id && !responsaveis.some((a) => a.id === proto.responsavel_user_id) && (
+                  <option value={proto.responsavel_user_id}>{proto.responsavel_nome || "Usuário atual (inativo)"}</option>
+                )}
+                {responsaveis.map((r) => <option key={r.id} value={r.id}>{r.nome}</option>)}
+              </select>
+            ) : (
+              <div className="dv">{proto.responsavel_nome || "Sem atribuição"}</div>
+            )}
+          </div>
+
+          <div className="fg">
+            <label className="fl" htmlFor={`desc-${proto.numero}`}>Descrição</label>
+            {canUpdate ? (
+              <textarea
+                id={`desc-${proto.numero}`}
+                className="ft"
+                maxLength={10000}
+                value={descricao}
+                onChange={(event) => setDescricao(event.target.value)}
               />
-              <div className="workflow-actions">
-                {nextStates.map((nextState) => (
-                  <button
-                    key={nextState}
-                    type="button"
-                    className={`btn btn-sm ${nextState === "CONCLUIDO" ? "btn-primary" : "btn-ghost"}`}
-                    disabled={saving}
-                    onClick={() => transicionarWorkflow(nextState)}
-                  >
-                    → {nextState}
-                    {nextState === "CONCLUIDO" && proto.critico ? " (aprovação)" : ""}
-                  </button>
-                ))}
-              </div>
-            </>
+            ) : (
+              <div className="dv" style={{ whiteSpace: "pre-wrap" }}>{proto.descricao}</div>
+            )}
+          </div>
+
+          {proto.bloqueio_motivo && (
+            <div className="queue-handoff-hint">
+              <strong>Motivo atual:</strong> {proto.bloqueio_motivo}
+            </div>
           )}
 
-          <form onSubmit={executarIntencao} style={{ borderTop: "1px solid var(--b)", paddingTop: 10, display: "grid", gap: 8 }}>
-            <div className="workflow-box-title">
-              <span>Executar por intenção (IA → motor determinístico)</span>
+          <div className="inner-tabs" role="tablist" aria-label="Controles do protocolo">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={innerTab === "fluxo"}
+              className={`inner-tab ${innerTab === "fluxo" ? "active" : ""}`}
+              onClick={() => setInnerTab("fluxo")}
+            >
+              Fluxo & Estado
+            </button>
+            {canUpdate && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={innerTab === "ia"}
+                className={`inner-tab ${innerTab === "ia" ? "active" : ""}`}
+                onClick={() => setInnerTab("ia")}
+              >
+                IA / Intenção
+              </button>
+            )}
+            {canReadMemory && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={innerTab === "resumo"}
+                className={`inner-tab ${innerTab === "resumo" ? "active" : ""}`}
+                onClick={() => setInnerTab("resumo")}
+              >
+                Resumo
+              </button>
+            )}
+          </div>
+
+          {innerTab === "fluxo" && (
+            <div className="workflow-box" style={{ marginTop: 0 }}>
+              {proto.departamento_proximo_chave && canUpdate && !closed && (
+                <div className="card-sub">
+                  Ao concluir esta etapa, o protocolo segue automaticamente para{" "}
+                  <strong>{deptoLabel(deptosByKey, proto.departamento_proximo_chave)}</strong>.
+                </div>
+              )}
+              {!canUpdate ? (
+                <div className="card-sub">Somente o setor de destino pode alterar o estado deste protocolo.</div>
+              ) : nextStates.length === 0 ? (
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                  <span className="card-sub">Protocolo encerrado ({currentWorkflowState}).</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={onToggleArchive}
+                    disabled={archiving || saving}
+                  >
+                    {archiving ? "…" : proto.arquivado ? "Restaurar do arquivo" : "Arquivar protocolo"}
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <input
+                    className="fi"
+                    type="text"
+                    maxLength={500}
+                    placeholder="Motivo da transição (opcional)…"
+                    value={motivoWorkflow}
+                    onChange={(event) => setMotivoWorkflow(event.target.value)}
+                  />
+                  <div className="workflow-actions">
+                    {nextStates.map((nextState) => (
+                      <button
+                        key={nextState}
+                        type="button"
+                        className={`btn btn-sm ${nextState === "CONCLUIDO" ? "btn-primary" : "btn-ghost"}`}
+                        disabled={saving}
+                        onClick={() => transicionarWorkflow(nextState)}
+                      >
+                        → {nextState}
+                        {nextState === "CONCLUIDO" && proto.critico ? " (aprovação)" : ""}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      style={{ marginLeft: "auto" }}
+                      disabled={saving}
+                      onClick={() => setConfirmarCancelamento(true)}
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          )}
+
+          {innerTab === "ia" && canUpdate && (
+            <form className="workflow-box" style={{ marginTop: 0 }} onSubmit={executarIntencao}>
+              <div className="card-sub">
+                A IA classifica a intenção e o servidor valida e executa a regra determinística.
+              </div>
               <select
-                className="select"
+                className="fs"
                 aria-label="Intenção classificada"
                 value={intencaoSelecionada}
                 onChange={(event) => setIntencaoSelecionada(event.target.value)}
               >
-                <option value="">Classificar pelo texto</option>
+                <option value="">Classificar automaticamente pelo texto</option>
                 <option value="iniciar_atendimento">iniciar_atendimento → EM_EXECUCAO</option>
                 <option value="solicitar_dados">solicitar_dados → AGUARDANDO_DADO</option>
                 <option value="fornecer_dados">fornecer_dados → EM_EXECUCAO</option>
@@ -754,160 +1135,152 @@ function DetalheProtocolo({
                 <option value="concluir">concluir → CONCLUIDO</option>
                 <option value="notificar_externo">notificar_externo → Aprovação humana</option>
               </select>
-              <input
-                className="fi"
-                style={{ flex: 1, minWidth: 160 }}
-                type="text"
-                placeholder="Mensagem ou contexto da ação…"
-                value={mensagemIntencao}
-                onChange={(event) => setMensagemIntencao(event.target.value)}
-              />
-              <button className="btn btn-primary btn-sm" type="submit" disabled={saving}>
-                Executar regra
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-      {canReadMemory && (
-        <div className="workflow-box">
-          <div className="workflow-box-title">
-            <span>Snapshot de contexto (retomada rápida)</span>
-            {canWriteMemory && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={saving}
-                onClick={gerarSnapshotProtocolo}
-              >
-                Gerar snapshot agora
-              </button>
-            )}
-          </div>
-          {!ultimoSnapshot ? (
-            <div className="card-sub">
-              Nenhum snapshot ainda. Ao pausar (AGUARDANDO_DADO / BLOQUEADO) ou encerrar (CONCLUIDO), um resumo estruturado é gerado automaticamente.
-            </div>
-          ) : (
-            <div style={{ display: "grid", gap: 8, fontSize: 12.5 }}>
-              <div style={{ color: "var(--t)" }}>{ultimoSnapshot.resumo}</div>
-              {ultimoSnapshot.decisoes.length > 0 && (
-                <div>
-                  <strong>Decisões:</strong>{" "}
-                  <span>{ultimoSnapshot.decisoes.slice(0, 3).join(" · ")}</span>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  className="fi"
+                  type="text"
+                  placeholder="Mensagem ou contexto…"
+                  value={mensagemIntencao}
+                  onChange={(event) => setMensagemIntencao(event.target.value)}
+                />
+                <button className="btn btn-primary btn-sm" type="submit" disabled={saving}>
+                  Executar
+                </button>
+              </div>
+            </form>
+          )}
+
+          {innerTab === "resumo" && canReadMemory && (
+            <div className="workflow-box" style={{ marginTop: 0 }}>
+              <div className="workflow-box-title">
+                <span>Último snapshot estruturado</span>
+                {canWriteMemory && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={saving}
+                    onClick={gerarSnapshotProtocolo}
+                  >
+                    Gerar snapshot
+                  </button>
+                )}
+              </div>
+              {!ultimoSnapshot ? (
+                <div className="card-sub">
+                  Nenhum snapshot ainda. Ao pausar ou encerrar o protocolo, o resumo é gerado automaticamente.
                 </div>
-              )}
-              {ultimoSnapshot.pendencias.length > 0 && (
-                <div>
-                  <strong>Pendências:</strong>{" "}
-                  <span>{ultimoSnapshot.pendencias.join(" · ")}</span>
-                </div>
-              )}
-              {ultimoSnapshot.proximos_passos.length > 0 && (
-                <div>
-                  <strong>Próximos passos:</strong>{" "}
-                  <span>{ultimoSnapshot.proximos_passos.slice(0, 2).join(" · ")}</span>
+              ) : (
+                <div style={{ display: "grid", gap: 8, fontSize: 12.5 }}>
+                  <div style={{ color: "var(--t)" }}>{ultimoSnapshot.resumo}</div>
+                  {ultimoSnapshot.decisoes.length > 0 && (
+                    <div><strong>Decisões:</strong> {ultimoSnapshot.decisoes.slice(0, 3).join(" · ")}</div>
+                  )}
+                  {ultimoSnapshot.pendencias.length > 0 && (
+                    <div><strong>Pendências:</strong> {ultimoSnapshot.pendencias.join(" · ")}</div>
+                  )}
+                  {ultimoSnapshot.proximos_passos.length > 0 && (
+                    <div><strong>Próximos passos:</strong> {ultimoSnapshot.proximos_passos.slice(0, 2).join(" · ")}</div>
+                  )}
                 </div>
               )}
             </div>
           )}
-        </div>
-      )}
-      </section>
-      <section className="protocol-history" aria-busy={historyLoading}>
-        <div className="card-title">Histórico e comentários internos</div>
-        {canComment && (
-          <div className="protocol-comment-form">
-            <div className="mention-input-wrap">
-              <textarea
-                ref={commentRef}
-                className="ft"
-                maxLength={5000}
-                placeholder="Escreva um comentário interno… Digite @ para mencionar alguém."
-                value={comentario}
-                onChange={atualizarComentario}
-              />
-              {mentionSuggestions.length > 0 && (
-                <div className="mention-suggestions">
-                  {mentionSuggestions.map((mentioned) => (
-                    <button
-                      type="button"
-                      key={mentioned.id}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => inserirMencao(mentioned)}
-                    >
-                      <strong>{mentioned.nome}</strong>
-                      <span>{mentioned.departamento_chave || mentioned.email}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <button className="btn btn-primary btn-sm" onClick={adicionarComentario} disabled={saving || !comentario.trim()}>
-              Adicionar comentário
-            </button>
-          </div>
-        )}
-        {historyLoading && historico.length === 0 ? (
-          <div className="loading-line">Carregando histórico…</div>
-        ) : historyError && historico.length === 0 ? (
-          <div className="login-err" role="alert">{historyError}</div>
-        ) : historico.length === 0 ? (
-          <div className="empty-text">Nenhum registro no histórico.</div>
-        ) : (
-          <div className="protocol-history-list" style={{ opacity: historyLoading ? 0.6 : 1 }}>
-            {historico.map((item) => (
-              <article className="protocol-history-item" key={item.id}>
-                <div className="protocol-history-head">
-                  <strong>{eventLabels[item.event] || item.event}</strong>
-                  <span>{fmtDate(item.created_at)}</span>
-                </div>
-                <div className="protocol-history-meta" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                  <span>{item.actor_nome} · {item.actor_role}</span>
-                  {item.trigger_type && (
-                    <span className="trigger-pill">
-                      {TRIGGER_LABELS[item.trigger_type] || item.trigger_type}
-                      {item.trigger_source ? ` · ${item.trigger_source}` : ""}
-                    </span>
-                  )}
-                  {(item.from_state || item.to_state) && (
-                    <span className="trigger-pill">
-                      {item.from_state || "—"} → {item.to_state || "—"}
-                    </span>
-                  )}
-                </div>
-                {item.comentario && <p className="protocol-comment">{item.comentario}</p>}
-                {Object.keys(item.details || {}).length > 0 && (
-                  <div className="protocol-history-meta">
-                    {Object.entries(item.details).map(([key, value]) => `${key}: ${value ?? "—"}`).join(" · ")}
+        </section>
+
+        <section className="protocol-history" aria-busy={historyLoading}>
+          <div className="card-title">Histórico e comentários</div>
+          {canComment && (
+            <div className="protocol-comment-form">
+              <div className="mention-input-wrap">
+                <textarea
+                  ref={commentRef}
+                  className="ft"
+                  style={{ minHeight: 88 }}
+                  maxLength={5000}
+                  placeholder="Escreva um comentário interno… Digite @ para mencionar."
+                  value={comentario}
+                  onChange={atualizarComentario}
+                />
+                {mentionSuggestions.length > 0 && (
+                  <div className="mention-suggestions">
+                    {mentionSuggestions.map((mentioned) => (
+                      <button
+                        type="button"
+                        key={mentioned.id}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => inserirMencao(mentioned)}
+                      >
+                        <strong>{mentioned.nome}</strong>
+                        <span>{mentioned.departamento_chave || mentioned.email}</span>
+                      </button>
+                    ))}
                   </div>
                 )}
-              </article>
-            ))}
-          </div>
-        )}
-        {(historyPage > 0 || historyHasMore) && (
-          <div className="protocol-history-pager">
-            <span>Página {historyPage + 1}</span>
-            <div className="pager-btns">
-              <button
-                className="btn btn-ghost btn-sm"
-                disabled={historyPage === 0 || historyLoading}
-                onClick={() => setHistoryPage((page) => page - 1)}
-              >
-                ← Mais recentes
-              </button>
-              <button
-                className="btn btn-ghost btn-sm"
-                disabled={!historyHasMore || historyLoading}
-                onClick={() => setHistoryPage((page) => page + 1)}
-              >
-                Mais antigos →
+              </div>
+              <button className="btn btn-primary btn-sm" onClick={adicionarComentario} disabled={saving || !comentario.trim()}>
+                Comentar
               </button>
             </div>
-          </div>
-        )}
-      </section>
+          )}
+
+          {historyLoading && historico.length === 0 ? (
+            <div className="loading-line">Carregando histórico…</div>
+          ) : historyError && historico.length === 0 ? (
+            <div className="login-err" role="alert">{historyError}</div>
+          ) : historico.length === 0 ? (
+            <div className="empty-text">Nenhum registro no histórico.</div>
+          ) : (
+            <div className="protocol-history-list" style={{ opacity: historyLoading ? 0.6 : 1 }}>
+              {historico.map((item) => (
+                <article className="protocol-history-item" key={item.id}>
+                  <div className="protocol-history-head">
+                    <strong>{eventLabels[item.event] || item.event}</strong>
+                    <span>{fmtDate(item.created_at)}</span>
+                  </div>
+                  <div className="protocol-history-meta" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                    <span>{item.actor_nome}</span>
+                    {item.trigger_type && item.trigger_type !== "user" && (
+                      <span className="trigger-pill">
+                        {TRIGGER_LABELS[item.trigger_type] || item.trigger_type}
+                      </span>
+                    )}
+                    {(item.from_state || item.to_state) && (
+                      <span className="trigger-pill">
+                        {item.from_state || "—"} → {item.to_state || "—"}
+                      </span>
+                    )}
+                  </div>
+                  {item.comentario && <p className="protocol-comment">{item.comentario}</p>}
+                  {item.details?.motivo && (
+                    <div className="protocol-history-meta">Motivo: {item.details.motivo}</div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+
+          {(historyPage > 0 || historyHasMore) && (
+            <div className="protocol-history-pager">
+              <span>Página {historyPage + 1}</span>
+              <div className="pager-btns">
+                <button
+                  className="btn btn-ghost btn-sm"
+                  disabled={historyPage === 0 || historyLoading}
+                  onClick={() => setHistoryPage((page) => page - 1)}
+                >
+                  ← Recentes
+                </button>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  disabled={!historyHasMore || historyLoading}
+                  onClick={() => setHistoryPage((page) => page + 1)}
+                >
+                  Antigos →
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );
@@ -1006,9 +1379,6 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
             && d.chave !== f.departamento_chave
           )).map((d) => <option key={d.chave} value={d.chave}>{d.icone} {d.nome}</option>)}
         </select>
-        <div className="form-hint">
-          Se informado, este setor receberá o protocolo quando o destino concluir sua etapa.
-        </div>
       </div>
       <div className="fg"><label className="fl">Descrição *</label>
         <textarea className="ft" placeholder="Descreva detalhadamente…" value={f.descricao} onChange={set("descricao")} /></div>
@@ -1021,7 +1391,7 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
         <span>
           <strong>Protocolo crítico</strong>
           <span className="form-hint" style={{ display: "block", marginTop: 2 }}>
-            Exige aprovação humana (Human-in-the-Loop) antes de ser concluído ou cancelado.
+            Exige aprovação humana antes de ser concluído ou cancelado.
           </span>
         </span>
       </label>

@@ -269,6 +269,7 @@ class ProtoUpdate(BaseModel):
     descricao: Optional[str] = Field(default=None, max_length=10_000)
     responsavel_user_id: Optional[int] = None
     critico: Optional[bool] = None
+    arquivado: Optional[bool] = None
     motivo: Optional[str] = Field(default=None, max_length=500)
 
 
@@ -291,6 +292,9 @@ class ProtocoloOut(ORM):
     escalonado_em: Optional[UtcDateTime] = None
     stalled_alert_sent_at: Optional[UtcDateTime] = None
     resolvido_em: Optional[UtcDateTime] = None
+    cancelado_em: Optional[UtcDateTime] = None
+    arquivado: bool = False
+    arquivado_em: Optional[UtcDateTime] = None
     status: str
     workflow_state: WorkflowState = "ABERTO"
     critico: bool = False

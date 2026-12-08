@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 
 from ...core.access import protocol_departments, protocol_filter
 from ...core.config import settings
@@ -109,6 +109,8 @@ def listar(
     status: Optional[Status] = None,
     workflow_state: Optional[WorkflowState] = None,
     critico: Optional[bool] = None,
+    arquivados: Literal["ativos", "arquivados", "todos"] = "ativos",
+    priorizar_meu_setor: bool = True,
     meus: bool = False,
     atrasados: bool = False,
     ordenar: Literal["atualizacao", "sla"] = "atualizacao",
@@ -119,6 +121,10 @@ def listar(
     _user: dict = Depends(require_permission("protocolos.read")),
 ):
     conditions = []
+    if arquivados == "ativos":
+        conditions.append(Protocol.arquivado.is_(False))
+    elif arquivados == "arquivados":
+        conditions.append(Protocol.arquivado.is_(True))
     if departamento:
         conditions.append(or_(
             Protocol.departamento_origem_chave == departamento,
@@ -151,11 +157,27 @@ def listar(
     response.headers["X-Total-Count"] = str(
         db.scalar(select(func.count()).select_from(Protocol).where(*conditions))
     )
-    order = (
+    base_order = (
         (Protocol.sla_due_at.is_(None), Protocol.sla_due_at.asc(), Protocol.atualizado_em.desc(), Protocol.id.desc())
         if ordenar == "sla"
         else (Protocol.atualizado_em.desc(), Protocol.id.desc())
     )
+    user_dept = _user.get("departamento_chave")
+    if priorizar_meu_setor and _user.get("papel") == "admin" and user_dept:
+        dept_priority = case(
+            (
+                or_(
+                    Protocol.departamento_chave == user_dept,
+                    Protocol.departamento_origem_chave == user_dept,
+                    Protocol.departamento_proximo_chave == user_dept,
+                ),
+                0,
+            ),
+            else_=1,
+        )
+        order = (dept_priority, *base_order)
+    else:
+        order = base_order
     statement = (
         select(Protocol)
         .where(*conditions)
@@ -419,6 +441,21 @@ def atualizar(
             "criticality_changed",
             {"de": p.critico, "para": campos["critico"]},
         ))
+    if campos.get("arquivado") is not None and campos["arquivado"] != p.arquivado:
+        is_closed = (
+            p.status in {"Resolvido", "Cancelado"}
+            or p.workflow_state == "CONCLUIDO"
+            or atualizacao.get("status") in {"Resolvido", "Cancelado"}
+            or atualizacao.get("workflow_state") == "CONCLUIDO"
+        )
+        if campos["arquivado"] and not is_closed:
+            raise HTTPException(
+                409,
+                "Somente protocolos resolvidos ou encerrados podem ser arquivados.",
+            )
+        atualizacao["arquivado"] = campos["arquivado"]
+        atualizacao["arquivado_em"] = utcnow() if campos["arquivado"] else None
+        historicos.append(("archived" if campos["arquivado"] else "unarchived", {}))
     if campos.get("descricao") and campos["descricao"] != p.descricao:
         atualizacao["descricao"] = campos["descricao"]
         historicos.append(("description_updated", {}))
@@ -719,6 +756,85 @@ def executar_por_intencao(
     if not result.executed:
         return JSONResponse(status_code=202, content=payload.model_dump(mode="json"))
     return payload
+
+
+@router.post("/{numero}/arquivar", response_model=ProtocoloOut)
+def arquivar_protocolo(
+    numero: str,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("protocolos.update")),
+):
+    p = db.scalar(
+        select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
+    )
+    if not p:
+        raise HTTPException(404, "Protocolo não encontrado.")
+    if (
+        _user.get("papel") != "admin"
+        and p.departamento_chave != _user.get("departamento_chave")
+    ):
+        raise HTTPException(403, "Somente o departamento de destino ou administrador pode arquivar.")
+    if p.status not in {"Resolvido", "Cancelado"} and p.workflow_state != "CONCLUIDO":
+        raise HTTPException(
+            409,
+            "Somente protocolos resolvidos ou encerrados podem ser arquivados.",
+        )
+    if not p.arquivado:
+        agora = utcnow()
+        p.arquivado = True
+        p.arquivado_em = agora
+        p.atualizado_em = agora
+        _registrar_historico(db, p, _user, "archived", {"status": p.status})
+        db.commit()
+        background.add_task(manager.broadcast, {
+            "tipo": "protocolo_atualizado",
+            "mensagem": f"Protocolo {p.numero} arquivado.",
+            "protocolo": p.numero,
+            "status": p.status,
+            "departamento": p.departamento_chave,
+            "departamentos": list(protocol_departments(p)),
+            "criado_por_user_id": p.criado_por_user_id,
+            "timestamp": _agora(),
+        })
+    return p
+
+
+@router.post("/{numero}/desarquivar", response_model=ProtocoloOut)
+def desarquivar_protocolo(
+    numero: str,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("protocolos.update")),
+):
+    p = db.scalar(
+        select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
+    )
+    if not p:
+        raise HTTPException(404, "Protocolo não encontrado.")
+    if (
+        _user.get("papel") != "admin"
+        and p.departamento_chave != _user.get("departamento_chave")
+    ):
+        raise HTTPException(403, "Somente o departamento de destino ou administrador pode desarquivar.")
+    if p.arquivado:
+        agora = utcnow()
+        p.arquivado = False
+        p.arquivado_em = None
+        p.atualizado_em = agora
+        _registrar_historico(db, p, _user, "unarchived", {"status": p.status})
+        db.commit()
+        background.add_task(manager.broadcast, {
+            "tipo": "protocolo_atualizado",
+            "mensagem": f"Protocolo {p.numero} restaurado do arquivo.",
+            "protocolo": p.numero,
+            "status": p.status,
+            "departamento": p.departamento_chave,
+            "departamentos": list(protocol_departments(p)),
+            "criado_por_user_id": p.criado_por_user_id,
+            "timestamp": _agora(),
+        })
+    return p
 
 
 @router.get(

@@ -253,15 +253,15 @@ export default function App() {
   const canManageRoles = can("roles.read")
     && ["ti", "dev"].includes(user?.departamento_chave);
   const nav = [
-    { id: "dashboard", icon: "◈", label: "Dashboard", permission: "dashboard.read" },
-    { id: "protocolos", icon: "📋", label: "Protocolos", permission: "protocolos.read", badge: abertos || null },
-    { id: "aprovacoes", icon: "✓", label: "Aprovações", permission: "aprovacoes.read", notif: pendingApprovals || null },
-    { id: "memoria", icon: "🧠", label: "Memória", permission: "memoria.read" },
-    { id: "departamentos", icon: "🏢", label: "Departamentos", permission: "departamentos.read" },
-    { id: "roles", icon: "🔐", label: "Roles e permissões", permission: "roles.read", sector: true },
-    { id: "usuarios", icon: "👥", label: "Usuários", permission: "usuarios.read" },
-    { id: "mencoes", icon: "@", label: "Menções", permission: "protocolos.read", notif: unreadMentions || null },
-    { id: "notificacoes", icon: "🔔", label: "Notificações", permission: "protocolos.read", notif: unread || null },
+    { id: "dashboard", icon: "◈", label: "Dashboard", permission: "dashboard.read", group: "Operação" },
+    { id: "protocolos", icon: "📋", label: "Protocolos", permission: "protocolos.read", badge: abertos || null, group: "Operação" },
+    { id: "aprovacoes", icon: "✓", label: "Aprovações", permission: "aprovacoes.read", notif: pendingApprovals || null, group: "Operação" },
+    { id: "mencoes", icon: "@", label: "Menções", permission: "protocolos.read", notif: unreadMentions || null, group: "Operação" },
+    { id: "notificacoes", icon: "🔔", label: "Notificações", permission: "protocolos.read", notif: unread || null, group: "Operação" },
+    { id: "memoria", icon: "🧠", label: "Memória", permission: "memoria.read", group: "Gestão" },
+    { id: "departamentos", icon: "🏢", label: "Departamentos", permission: "departamentos.read", group: "Gestão" },
+    { id: "usuarios", icon: "👥", label: "Usuários", permission: "usuarios.read", group: "Gestão" },
+    { id: "roles", icon: "🔐", label: "Roles", permission: "roles.read", sector: true, group: "Gestão" },
   ].filter((item) => (!item.permission || can(item.permission))
     && (!item.sector || canManageRoles));
 
@@ -296,15 +296,23 @@ export default function App() {
           <div className="logo-sub">Painel Administrativo</div>
         </div>
         <nav className="nav">
-          <div className="nav-lbl">Menu</div>
-          {nav.map((p) => (
-            <div key={p.id} className={`nav-item ${page === p.id ? "active" : ""}`} onClick={() => go(p.id)}>
-              <span className="nav-icon">{p.icon}</span>
-              {p.label}
-              {p.badge ? <span className="nav-badge">{p.badge}</span> : null}
-              {p.notif ? <span className="notif-badge">{p.notif}</span> : null}
-            </div>
-          ))}
+          {["Operação", "Gestão"].map((groupName) => {
+            const groupItems = nav.filter((item) => item.group === groupName);
+            if (groupItems.length === 0) return null;
+            return (
+              <div key={groupName} className="nav-group">
+                <div className="nav-lbl">{groupName}</div>
+                {groupItems.map((p) => (
+                  <div key={p.id} className={`nav-item ${page === p.id ? "active" : ""}`} onClick={() => go(p.id)}>
+                    <span className="nav-icon">{p.icon}</span>
+                    {p.label}
+                    {p.badge ? <span className="nav-badge">{p.badge}</span> : null}
+                    {p.notif ? <span className="notif-badge">{p.notif}</span> : null}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
         </nav>
         <div className="sidebar-foot">
           {user && (
