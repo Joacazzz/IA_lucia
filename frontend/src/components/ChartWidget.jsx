@@ -23,12 +23,13 @@ export default function ChartWidget({ type, data, options, height = 220 }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type]);
 
-  // Dados novos: atualiza no lugar, sem recriar o gráfico.
+  // Dados ou tema novos: atualiza no lugar, sem recriar o gráfico.
   useEffect(() => {
     if (!chart.current) return;
     chart.current.data = data;
+    chart.current.options = options;
     chart.current.update();
-  }, [data]);
+  }, [data, options]);
 
   return (
     <div className="chart-box" style={{ height }}>
