@@ -12,6 +12,7 @@ const CATEGORY_LABELS = {
 };
 
 const SCOPE_LABELS = {
+  global: "Global (regras)",
   usuario: "Privado (usuário)",
   departamento: "Departamento",
   protocolo: "Protocolo",
@@ -23,10 +24,19 @@ const TRIGGER_BADGE = {
   manual: "b-acc",
 };
 
-export default function Memoria({ deptos, user, canWrite, refreshKey, onOpenProtocol }) {
+export default function Memoria({
+  deptos,
+  user,
+  canWrite,
+  canGlobalManage,
+  canAudit,
+  refreshKey,
+  onOpenProtocol,
+}) {
   const toast = useToast();
-  const isAdmin = user?.papel === "admin";
+  const isAdmin = ["admin", "master"].includes(user?.papel);
   const defaultDept = user?.departamento_chave || deptos[0]?.chave || "";
+  const [auditData, setAuditData] = useState(null);
 
   const [scopeType, setScopeType] = useState("usuario");
   const [scopeId, setScopeId] = useState("");
@@ -86,6 +96,32 @@ export default function Memoria({ deptos, user, canWrite, refreshKey, onOpenProt
   useEffect(() => {
     loadPersistent();
   }, [loadPersistent, refreshKey]);
+
+  useEffect(() => {
+    if (!canAudit) {
+      setAuditData(null);
+      return;
+    }
+    api.get("/admin/memories/audit?limit=100")
+      .then(setAuditData)
+      .catch((error) => toast(error.message, "error"));
+  }, [canAudit, refreshKey, toast]);
+
+  async function aprovarGlobal(id) {
+    setBusy(true);
+    try {
+      await api.post(`/memoria/global/${id}/aprovar`, {});
+      toast("Regra global aprovada para injeção silenciosa.");
+      loadPersistent();
+      if (canAudit) {
+        api.get("/admin/memories/audit?limit=100").then(setAuditData).catch(() => {});
+      }
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function addShortTerm(event) {
     event.preventDefault();
@@ -176,7 +212,7 @@ export default function Memoria({ deptos, user, canWrite, refreshKey, onOpenProt
 
   async function criarLongTerm(event) {
     event.preventDefault();
-    const targetScopeId = longForm.scope_type === "usuario"
+    const targetScopeId = longForm.scope_type === "usuario" || longForm.scope_type === "global"
       ? null
       : longForm.scope_type === "departamento"
         ? (longForm.scope_id || defaultDept)
@@ -446,6 +482,7 @@ export default function Memoria({ deptos, user, canWrite, refreshKey, onOpenProt
                     }))}
                   >
                     <option value="usuario">Privado (meu usuário)</option>
+                    {canGlobalManage && <option value="global">Global (regra aprovada)</option>}
                     <option value="departamento">Departamento</option>
                     <option value="protocolo">Protocolo</option>
                   </select>
@@ -530,21 +567,39 @@ export default function Memoria({ deptos, user, canWrite, refreshKey, onOpenProt
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                       <span className="trigger-pill">{CATEGORY_LABELS[item.categoria] || item.categoria}</span>
                       <span className="trigger-pill">{SCOPE_LABELS[item.scope_type]} · {item.scope_id}</span>
+                      {item.scope_type === "global" && (
+                        <span className={`badge ${item.aprovada ? "b-grn" : "b-amb"}`}>
+                          <span className="bd" />
+                          {item.aprovada ? `Aprovada (${item.aprovada_por_role})` : "Pendente"}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <p style={{ whiteSpace: "pre-wrap" }}>{item.conteudo}</p>
                   <div className="role-item-head">
                     <span className="card-sub">{fmtDate(item.atualizado_em)}</span>
-                    {canWrite && (item.owner_user_id === user?.id || (isAdmin && item.scope_type !== "usuario")) && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        disabled={busy}
-                        onClick={() => arquivarMemoria(item.id)}
-                      >
-                        Arquivar
-                      </button>
-                    )}
+                    <div className="filters">
+                      {canGlobalManage && item.scope_type === "global" && !item.aprovada && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={busy}
+                          onClick={() => aprovarGlobal(item.id)}
+                        >
+                          Aprovar regra
+                        </button>
+                      )}
+                      {canWrite && (item.owner_user_id === user?.id || (isAdmin && item.scope_type !== "usuario")) && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={busy}
+                          onClick={() => arquivarMemoria(item.id)}
+                        >
+                          Arquivar
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               ))
@@ -616,6 +671,47 @@ export default function Memoria({ deptos, user, canWrite, refreshKey, onOpenProt
           </div>
         )}
       </section>
+      {canAudit && auditData && (
+        <section className="card">
+          <div className="card-hd">
+            <div>
+              <div className="card-title">Auditoria Detalhada de Memórias (Exclusivo MASTER)</div>
+              <div className="card-sub">
+                {auditData.total_memorias} memória(s) · {auditData.total_globais_aprovadas} global(is) aprovada(s) ·{" "}
+                {auditData.total_individuais} individual(is) · {auditData.total_snapshots} snapshot(s)
+              </div>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Escopo</th>
+                <th>Título</th>
+                <th>Aprovação</th>
+                <th>Dimensões</th>
+                <th>Atualizado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {auditData.memorias.map((m) => (
+                <tr key={m.id}>
+                  <td className="mono">#{m.id}</td>
+                  <td><span className="trigger-pill">{m.scope_type} · {m.scope_id}</span></td>
+                  <td style={{ color: "var(--t)" }}>{m.titulo}</td>
+                  <td>
+                    {m.scope_type === "global"
+                      ? (m.aprovada ? `Aprovada (${m.aprovada_por_role})` : "Pendente")
+                      : (m.ativo ? "Ativa" : "Arquivada")}
+                  </td>
+                  <td className="mono">{m.embedding_dims}d</td>
+                  <td>{fmtDate(m.atualizado_em)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
     </div>
   );
 }

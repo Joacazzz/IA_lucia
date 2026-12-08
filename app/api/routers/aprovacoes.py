@@ -7,7 +7,8 @@ from sqlalchemy import case, or_, select
 
 from ...core.access import protocol_departments, protocol_filter
 from ...core.config import settings
-from ...core.security import get_current_user, require_permission
+from ...core.rbac import is_admin_or_master
+from ...core.security import get_current_user, require_any_permission, require_permission
 from ...core.workflow import (
     INTENT_RULES,
     WORKFLOW_STATES,
@@ -40,7 +41,8 @@ def _utc_now_iso() -> str:
 
 
 def _approval_scope_filter(user: dict):
-    if user.get("papel") == "admin" or "aprovacoes.decide" in user.get("permissoes", []):
+    perms = set(user.get("permissoes", []))
+    if is_admin_or_master(user) or "aprovacoes.decide" in perms or "protocol:approve" in perms:
         return []
     conditions = [ApprovalRequest.solicitante_user_id == user["id"]]
     if user.get("departamento_chave"):
@@ -53,7 +55,7 @@ def listar_aprovacoes(
     status: Optional[ApprovalStatus] = None,
     acao: Optional[ApprovalAction] = None,
     db=Depends(get_db),
-    user: dict = Depends(require_permission("aprovacoes.read")),
+    user: dict = Depends(require_any_permission("aprovacoes.read", "protocol:approve")),
 ):
     conditions = _approval_scope_filter(user)
     if status:
@@ -126,7 +128,7 @@ def aprovar(
     background: BackgroundTasks,
     body: AprovacaoDecisaoIn = AprovacaoDecisaoIn(),
     db=Depends(get_db),
-    user: dict = Depends(require_permission("aprovacoes.decide")),
+    user: dict = Depends(require_any_permission("aprovacoes.decide", "protocol:approve")),
 ):
     approval = db.get(ApprovalRequest, approval_id)
     if not approval:
@@ -288,7 +290,7 @@ def rejeitar(
     background: BackgroundTasks,
     body: AprovacaoDecisaoIn = AprovacaoDecisaoIn(),
     db=Depends(get_db),
-    user: dict = Depends(require_permission("aprovacoes.decide")),
+    user: dict = Depends(require_any_permission("aprovacoes.decide", "protocol:approve")),
 ):
     approval = db.get(ApprovalRequest, approval_id)
     if not approval:

@@ -6,7 +6,7 @@ from sqlalchemy import Date, cast, func, select
 
 from ...core.access import protocol_filter
 from ...core.config import settings
-from ...core.security import require_permission
+from ...core.security import require_any_permission
 from ...db.database import get_db
 from ...db.models import Protocol
 from ...schemas import DiaTotal, ResumoOut
@@ -18,7 +18,7 @@ _TZ = ZoneInfo(settings.TIMEZONE)
 @router.get("/resumo", response_model=ResumoOut)
 def resumo(
     db=Depends(get_db),
-    _user: dict = Depends(require_permission("dashboard.read")),
+    _user: dict = Depends(require_any_permission("dashboard.read", "metrics:read")),
 ):
     """Retorna em uma requisição os totais necessários para o dashboard."""
     conditions = protocol_filter(_user)

@@ -19,7 +19,7 @@ ApprovalAction = Literal[
     "alterar_configuracao",
 ]
 ApprovalStatus = Literal["PENDENTE", "APROVADA", "REJEITADA"]
-MemoryScopeType = Literal["usuario", "departamento", "protocolo"]
+MemoryScopeType = Literal["usuario", "departamento", "protocolo", "global"]
 MemoryCategory = Literal["fato", "decisao", "preferencia", "pendencia", "resumo"]
 SnapshotTrigger = Literal["pausado", "encerrado", "manual"]
 
@@ -400,6 +400,7 @@ class LongTermMemoryIn(BaseModel):
     categoria: MemoryCategory = "fato"
     titulo: str = Field(min_length=2, max_length=200)
     conteudo: str = Field(min_length=1, max_length=10_000)
+    aprovar: bool = True
     metadata: dict[str, object] = Field(default_factory=dict)
 
 
@@ -414,9 +415,52 @@ class LongTermMemoryOut(ORM):
     categoria: str
     titulo: str
     conteudo: str
+    aprovada: bool = False
+    aprovada_por_user_id: Optional[int] = None
+    aprovada_por_role: Optional[str] = None
+    aprovada_em: Optional[UtcDateTime] = None
     metadata: dict[str, object] = Field(default_factory=dict, validation_alias="metadata_json")
     criado_em: UtcDateTime
     atualizado_em: UtcDateTime
+
+
+class MemoryAuditItemOut(BaseModel):
+    id: int
+    tenant_key: str
+    owner_user_id: int
+    departamento_chave: Optional[str] = None
+    scope_type: str
+    scope_id: str
+    protocol_id: Optional[int] = None
+    categoria: str
+    titulo: str
+    conteudo: str
+    aprovada: bool
+    aprovada_por_user_id: Optional[int] = None
+    aprovada_por_role: Optional[str] = None
+    aprovada_em: Optional[UtcDateTime] = None
+    embedding_dims: int = 0
+    metadata: dict[str, object] = Field(default_factory=dict)
+    ativo: bool
+    criado_em: UtcDateTime
+    atualizado_em: UtcDateTime
+
+
+class MemoryAuditOut(BaseModel):
+    tenant_key: str
+    total_memorias: int
+    total_globais_aprovadas: int
+    total_globais_pendentes: int
+    total_individuais: int
+    total_snapshots: int
+    memorias: list[MemoryAuditItemOut] = Field(default_factory=list)
+    snapshots: list["SessionSnapshotOut"] = Field(default_factory=list)
+
+
+class ChatPipelineIn(BaseModel):
+    mensagem: str = Field(min_length=1, max_length=4000)
+    scope_type: Literal["usuario", "departamento", "protocolo"] = "usuario"
+    scope_id: Optional[str] = Field(default=None, max_length=80)
 
 
 class MemorySearchIn(BaseModel):

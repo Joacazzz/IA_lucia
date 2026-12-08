@@ -52,23 +52,21 @@ def _seed_roles(db) -> None:
         role = db.query(Role).filter_by(chave=chave).first()
         if role:
             if role.sistema:
-                if chave == "admin":
-                    required = {
-                        "departamentos.update",
-                        "usuarios.update",
-                        "aprovacoes.read",
-                        "aprovacoes.decide",
-                        "memoria.read",
-                        "memoria.write",
+                if chave == "master":
+                    role.permissoes = sorted(set(defaults["permissoes"]))
+                elif chave == "admin":
+                    # Garante teto do ADMIN (sem permissões exclusivas de MASTER)
+                    allowed = set(defaults["permissoes"])
+                    current = set(role.permissoes or []) - {
+                        "memory:audit",
+                        "users:manage_all",
+                        "system:config",
                     }
-                    missing = required.difference(role.permissoes)
+                    role.permissoes = sorted(current | allowed)
+                elif chave in {"operator", "user", "atendente"}:
+                    missing = set(defaults["permissoes"]).difference(role.permissoes or [])
                     if missing:
-                        role.permissoes = [*role.permissoes, *sorted(missing)]
-                elif chave == "atendente":
-                    required = {"aprovacoes.read", "memoria.read", "memoria.write"}
-                    missing = required.difference(role.permissoes)
-                    if missing:
-                        role.permissoes = [*role.permissoes, *sorted(missing)]
+                        role.permissoes = sorted([*(role.permissoes or []), *missing])
             continue
         db.add(Role(
             chave=chave,
@@ -80,19 +78,39 @@ def _seed_roles(db) -> None:
 
 
 def _seed_admin(db) -> None:
-    if db.query(User).first():
+    existing_user = db.query(User).first()
+    if existing_user:
+        # Garante que exista ao menos um MASTER ativo no sistema (promovendo a conta dona inicial)
+        has_master = (
+            db.query(User)
+            .filter(User.papel == "master", User.ativo.is_(True))
+            .first()
+        )
+        if not has_master:
+            owner = (
+                db.query(User)
+                .filter(User.email == settings.ADMIN_EMAIL.strip().lower(), User.ativo.is_(True))
+                .first()
+                or db.query(User)
+                .filter(User.papel == "admin", User.ativo.is_(True))
+                .order_by(User.id.asc())
+                .first()
+            )
+            if owner:
+                owner.papel = "master"
+                log.warning("Conta principal promovida para MASTER: %s", owner.email)
         return
     senha = settings.ADMIN_PASSWORD or secrets.token_urlsafe(12)
     db.add(User(
         nome="Administrador",
         email=settings.ADMIN_EMAIL,
         senha_hash=hash_password(senha),
-        papel="admin",
+        papel="master",
         ativo=True,
         criado_em=utcnow(),
     ))
     if settings.ADMIN_PASSWORD:
-        log.warning("Admin inicial criado: %s", settings.ADMIN_EMAIL)
+        log.warning("Master inicial criado: %s", settings.ADMIN_EMAIL)
     else:
-        log.warning("Admin inicial criado: %s | senha temporária: %s (troque em POST /auth/trocar-senha)",
+        log.warning("Master inicial criado: %s | senha temporária: %s (troque em POST /auth/trocar-senha)",
                     settings.ADMIN_EMAIL, senha)
