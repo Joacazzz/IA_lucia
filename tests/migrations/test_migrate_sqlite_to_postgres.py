@@ -168,8 +168,17 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
         ).one()
         assert protocolo == ("rh", 7, "Ana", "Ana", "ana@example.com", 7, "Ana")
         assert connection.exec_driver_sql(
+            "SELECT workflow_state, critico FROM protocolos WHERE id = 42"
+        ).one() == ("ABERTO", 0)
+        assert connection.exec_driver_sql(
+            "SELECT trigger_type FROM protocolo_historico WHERE id = 1"
+        ).scalar_one() == "user"
+        assert connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM aprovacoes"
+        ).scalar_one() == 0
+        assert connection.exec_driver_sql(
             "SELECT auth_version, sobrenome, telefone, cpf FROM usuarios WHERE id = 7"
         ).one() == (0, None, None, None)
         assert connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalar_one() == "0005_user_registration"
+        ).scalar_one() == "0006_workflow_approvals"

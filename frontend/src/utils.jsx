@@ -1,5 +1,37 @@
 export const STATUSES = ["Aberto", "Em andamento", "Resolvido", "Cancelado"];
 
+export const WORKFLOW_STATES = [
+  "ABERTO",
+  "AGUARDANDO_DADO",
+  "EM_EXECUCAO",
+  "BLOQUEADO",
+  "CONCLUIDO",
+];
+
+export const WORKFLOW_STATE_LABELS = {
+  ABERTO: "ABERTO",
+  AGUARDANDO_DADO: "AGUARDANDO_DADO",
+  EM_EXECUCAO: "EM_EXECUCAO",
+  BLOQUEADO: "BLOQUEADO",
+  CONCLUIDO: "CONCLUIDO",
+};
+
+export const WORKFLOW_TRANSITIONS = {
+  ABERTO: ["AGUARDANDO_DADO", "EM_EXECUCAO", "BLOQUEADO", "CONCLUIDO"],
+  AGUARDANDO_DADO: ["EM_EXECUCAO", "BLOQUEADO", "CONCLUIDO"],
+  EM_EXECUCAO: ["AGUARDANDO_DADO", "BLOQUEADO", "CONCLUIDO"],
+  BLOQUEADO: ["ABERTO", "AGUARDANDO_DADO", "EM_EXECUCAO"],
+  CONCLUIDO: [],
+};
+
+export const TRIGGER_LABELS = {
+  user: "Usuário",
+  ia: "IA",
+  worker: "Worker SLA",
+  approval: "Aprovação humana",
+  webhook: "Webhook",
+};
+
 const BADGE = {
   "Aberto": "b-amb",
   "Em andamento": "b-pur",
@@ -7,11 +39,29 @@ const BADGE = {
   "Cancelado": "b-red",
 };
 
+const WORKFLOW_BADGE = {
+  ABERTO: "b-amb",
+  AGUARDANDO_DADO: "b-pur",
+  EM_EXECUCAO: "b-acc",
+  BLOQUEADO: "b-red",
+  CONCLUIDO: "b-grn",
+};
+
 export function StatusBadge({ status }) {
   return (
     <span className={`badge ${BADGE[status] || "b-gray"}`}>
       <span className="bd" />
       {status}
+    </span>
+  );
+}
+
+export function WorkflowStateBadge({ state }) {
+  const value = state || "ABERTO";
+  return (
+    <span className={`badge ${WORKFLOW_BADGE[value] || "b-gray"}`}>
+      <span className="bd" />
+      {WORKFLOW_STATE_LABELS[value] || value}
     </span>
   );
 }

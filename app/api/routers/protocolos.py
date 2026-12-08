@@ -3,11 +3,20 @@ from typing import Literal, Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, or_, select
 
 from ...core.access import protocol_departments, protocol_filter
 from ...core.config import settings
 from ...core.security import require_permission
+from ...core.workflow import (
+    INTENT_RULES,
+    STATUS_TO_WORKFLOW_STATE,
+    apply_workflow_transition,
+    classify_intent_text,
+    create_approval_request,
+    record_history,
+)
 from ...db.database import get_db
 from ...db.documents import utcnow
 from ...db.models import (
@@ -18,13 +27,18 @@ from ...db.models import (
     User,
 )
 from ...schemas import (
+    AprovacaoOut,
     ProtoCreate,
     ProtocoloComentarioIn,
     ProtocoloHistoricoOut,
+    ProtocoloIntencaoIn,
     ProtocoloOut,
+    ProtocoloTransicaoIn,
     ProtoUpdate,
     Status,
     UsuarioOut,
+    WorkflowExecucaoOut,
+    WorkflowState,
 )
 from ...services.realtime import manager
 
@@ -49,20 +63,26 @@ def _registrar_historico(
     event: str,
     details: dict | None = None,
     comentario: str | None = None,
+    *,
+    trigger_type: str = "user",
+    trigger_source: str | None = None,
+    from_state: str | None = None,
+    to_state: str | None = None,
 ) -> ProtocolHistory:
-    history = ProtocolHistory(
-        protocol_id=protocolo.id,
-        numero=protocolo.numero,
+    return record_history(
+        db,
+        protocolo,
         event=event,
-        details=details or {},
-        comentario=comentario,
         actor_id=usuario["id"],
         actor_nome=usuario["nome"],
         actor_role=usuario["papel"],
-        created_at=utcnow(),
+        trigger_type=trigger_type,
+        trigger_source=trigger_source or f"user:{usuario.get('email', usuario['id'])}",
+        from_state=from_state,
+        to_state=to_state,
+        details=details,
+        comentario=comentario,
     )
-    db.add(history)
-    return history
 
 
 def _usuarios_mencionaveis(db, protocolo: Protocol) -> list[User]:
@@ -86,6 +106,8 @@ def listar(
     response: Response,
     departamento: Optional[str] = None,
     status: Optional[Status] = None,
+    workflow_state: Optional[WorkflowState] = None,
+    critico: Optional[bool] = None,
     meus: bool = False,
     atrasados: bool = False,
     ordenar: Literal["atualizacao", "sla"] = "atualizacao",
@@ -105,6 +127,10 @@ def listar(
         ))
     if status:
         conditions.append(Protocol.status == status)
+    if workflow_state:
+        conditions.append(Protocol.workflow_state == workflow_state)
+    if critico is not None:
+        conditions.append(Protocol.critico.is_(critico))
     if atrasados:
         conditions.extend((
             Protocol.status.notin_(("Resolvido", "Cancelado")),
@@ -236,6 +262,8 @@ def criar(
         criado_por_nome=_user["nome"],
         descricao=body.descricao,
         status="Aberto",
+        workflow_state="ABERTO",
+        critico=body.critico,
         criado_em=agora,
         atualizado_em=agora,
         sla_horas=depto_destino.sla_horas,
@@ -254,10 +282,13 @@ def criar(
         "created",
         {
             "status": "Aberto",
+            "workflow_state": "ABERTO",
+            "critico": body.critico,
             "origem": origem,
             "destino": body.departamento_chave,
             "proximo": proximo,
         },
+        to_state="ABERTO",
     )
     db.commit()
 
@@ -299,9 +330,56 @@ def atualizar(
     ):
         raise HTTPException(403, "Somente o departamento de destino pode atualizar o protocolo.")
     campos = body.model_dump(exclude_unset=True)
+    # Human-in-the-Loop: encerrar protocolo crítico exige aprovação humana.
+    closing_critical = (
+        p.critico
+        and (
+            campos.get("status") in {"Resolvido", "Cancelado"}
+            or campos.get("workflow_state") == "CONCLUIDO"
+        )
+        and p.workflow_state != "CONCLUIDO"
+    )
+    if closing_critical:
+        result = apply_workflow_transition(
+            db,
+            p,
+            "CONCLUIDO",
+            actor=_user,
+            trigger_type="user",
+            motivo=campos.get("motivo"),
+            target_status_override=campos.get("status") or "Resolvido",
+        )
+        db.commit()
+        for ev in result.ws_events:
+            background.add_task(manager.broadcast, ev)
+        return JSONResponse(
+            status_code=202,
+            content=WorkflowExecucaoOut(
+                executado=False,
+                mensagem=result.message,
+                protocolo=ProtocoloOut.model_validate(result.protocol),
+                aprovacao_pendente=AprovacaoOut.model_validate(result.approval),
+            ).model_dump(mode="json"),
+        )
+
+    if campos.get("workflow_state") and not campos.get("status"):
+        result = apply_workflow_transition(
+            db,
+            p,
+            campos["workflow_state"],
+            actor=_user,
+            trigger_type="user",
+            motivo=campos.get("motivo"),
+        )
+        db.commit()
+        for ev in result.ws_events:
+            background.add_task(manager.broadcast, ev)
+        return result.protocol
+
     atualizacao = {}
     historicos = []
     departamento_seguinte = None
+    old_workflow_state = p.workflow_state
     if campos.get("status") and campos["status"] != p.status:
         if campos["status"] not in _TRANSICOES_STATUS.get(p.status, set()):
             raise HTTPException(
@@ -309,6 +387,9 @@ def atualizar(
                 f"Não é permitido alterar o status de {p.status} para {campos['status']}.",
             )
         atualizacao["status"] = campos["status"]
+        atualizacao["workflow_state"] = STATUS_TO_WORKFLOW_STATE.get(
+            campos["status"], p.workflow_state
+        )
         historicos.append((
             "status_changed",
             {"de": p.status, "para": campos["status"]},
@@ -325,6 +406,12 @@ def atualizar(
                     409,
                     "O próximo setor está inativo; reative-o antes de concluir esta etapa.",
                 )
+    if campos.get("critico") is not None and campos["critico"] != p.critico:
+        atualizacao["critico"] = campos["critico"]
+        historicos.append((
+            "criticality_changed",
+            {"de": p.critico, "para": campos["critico"]},
+        ))
     if campos.get("descricao") and campos["descricao"] != p.descricao:
         atualizacao["descricao"] = campos["descricao"]
         historicos.append(("description_updated", {}))
@@ -370,12 +457,17 @@ def atualizar(
             ))
         atualizacao.update({
             "status": "Aberto",
+            "workflow_state": "ABERTO",
+            "bloqueio_motivo": None,
             "departamento_anterior_chave": p.departamento_chave,
             "departamento_chave": departamento_seguinte.chave,
             "departamento_proximo_chave": None,
             "responsavel_user_id": None,
             "responsavel_nome": None,
             "sla_horas": departamento_seguinte.sla_horas,
+            "sla_warning_sent_at": None,
+            "sla_breached_sent_at": None,
+            "escalonado_em": None,
         })
         historicos.append((
             "department_handoff",
@@ -389,6 +481,7 @@ def atualizar(
     if atualizacao:
         agora = utcnow()
         atualizacao["atualizado_em"] = agora
+        atualizacao["stalled_alert_sent_at"] = None
         if "status" in atualizacao:
             atualizacao["resolvido_em"] = (
                 agora
@@ -410,7 +503,15 @@ def atualizar(
         for field, value in atualizacao.items():
             setattr(p, field, value)
         for event, details in historicos:
-            _registrar_historico(db, p, _user, event, details)
+            _registrar_historico(
+                db,
+                p,
+                _user,
+                event,
+                details,
+                from_state=old_workflow_state if event == "status_changed" else None,
+                to_state=p.workflow_state if event == "status_changed" else None,
+            )
         db.commit()
 
         partes_mensagem = []
@@ -445,6 +546,160 @@ def atualizar(
                 "timestamp": _agora(),
             })
     return p
+
+
+@router.post("/{numero}/transicoes", response_model=WorkflowExecucaoOut)
+def transicionar_estado(
+    numero: str,
+    body: ProtocoloTransicaoIn,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("protocolos.update")),
+):
+    p = db.scalar(
+        select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
+    )
+    if not p:
+        raise HTTPException(404, "Protocolo não encontrado.")
+    if (
+        _user.get("papel") != "admin"
+        and p.departamento_chave != _user.get("departamento_chave")
+    ):
+        raise HTTPException(403, "Somente o departamento de destino pode transicionar o protocolo.")
+
+    result = apply_workflow_transition(
+        db,
+        p,
+        body.para_estado,
+        actor=_user,
+        trigger_type=body.trigger_type,
+        trigger_source=body.trigger_source,
+        motivo=body.motivo,
+    )
+    db.commit()
+    for ev in result.ws_events:
+        background.add_task(manager.broadcast, ev)
+
+    payload = WorkflowExecucaoOut(
+        executado=result.executed,
+        mensagem=result.message,
+        protocolo=ProtocoloOut.model_validate(result.protocol),
+        aprovacao_pendente=(
+            AprovacaoOut.model_validate(result.approval) if result.approval else None
+        ),
+    )
+    if not result.executed:
+        return JSONResponse(status_code=202, content=payload.model_dump(mode="json"))
+    return payload
+
+
+@router.post("/{numero}/intencao", response_model=WorkflowExecucaoOut)
+def executar_por_intencao(
+    numero: str,
+    body: ProtocoloIntencaoIn,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("protocolos.update")),
+):
+    p = db.scalar(
+        select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
+    )
+    if not p:
+        raise HTTPException(404, "Protocolo não encontrado.")
+    if (
+        _user.get("papel") != "admin"
+        and p.departamento_chave != _user.get("departamento_chave")
+    ):
+        raise HTTPException(403, "Somente o departamento de destino pode executar ações neste protocolo.")
+
+    intent_name = body.intencao.strip().lower() if body.intencao else None
+    confianca = body.confianca
+    if not intent_name:
+        if not body.mensagem:
+            raise HTTPException(400, "Informe 'intencao' ou 'mensagem' para classificação.")
+        intent_name, detected_conf = classify_intent_text(body.mensagem)
+        if not intent_name:
+            raise HTTPException(
+                400,
+                "Não foi possível classificar a intenção a partir da mensagem informada.",
+            )
+        confianca = detected_conf if confianca is None else confianca
+
+    rule = INTENT_RULES.get(intent_name)
+    if not rule:
+        raise HTTPException(
+            400,
+            f"Intenção desconhecida: '{intent_name}'. Intenções válidas: {', '.join(sorted(INTENT_RULES))}.",
+        )
+
+    source = (
+        body.trigger_source
+        or (f"{body.trigger_type}:{body.modelo}" if body.modelo else f"{body.trigger_type}:intent_engine")
+    )
+
+    if rule["type"] == "approval_action":
+        approval, ws_event = create_approval_request(
+            db,
+            acao=rule["acao"],
+            payload={
+                "intencao": intent_name,
+                "confianca": confianca,
+                "mensagem": body.mensagem or body.motivo or "",
+                **body.dados,
+            },
+            solicitante_user=_user,
+            solicitante_tipo=body.trigger_type,
+            trigger_source=source,
+            motivo=body.motivo or f"Ação sensível solicitada via intenção '{intent_name}'.",
+            protocol=p,
+        )
+        db.commit()
+        background.add_task(manager.broadcast, ws_event)
+        payload = WorkflowExecucaoOut(
+            executado=False,
+            mensagem=(
+                f"Ação sensível '{rule['acao']}' enviada para aprovação humana (#{approval.id})."
+            ),
+            intencao_detectada=intent_name,
+            confianca=confianca,
+            protocolo=ProtocoloOut.model_validate(p),
+            aprovacao_pendente=AprovacaoOut.model_validate(approval),
+        )
+        return JSONResponse(status_code=202, content=payload.model_dump(mode="json"))
+
+    extra = {"intencao": intent_name}
+    if confianca is not None:
+        extra["confianca"] = confianca
+    if body.modelo:
+        extra["modelo"] = body.modelo
+
+    result = apply_workflow_transition(
+        db,
+        p,
+        rule["target_state"],
+        actor=_user,
+        trigger_type=body.trigger_type,
+        trigger_source=source,
+        motivo=body.motivo or body.mensagem,
+        extra_details=extra,
+    )
+    db.commit()
+    for ev in result.ws_events:
+        background.add_task(manager.broadcast, ev)
+
+    payload = WorkflowExecucaoOut(
+        executado=result.executed,
+        mensagem=result.message,
+        intencao_detectada=intent_name,
+        confianca=confianca,
+        protocolo=ProtocoloOut.model_validate(result.protocol),
+        aprovacao_pendente=(
+            AprovacaoOut.model_validate(result.approval) if result.approval else None
+        ),
+    )
+    if not result.executed:
+        return JSONResponse(status_code=202, content=payload.model_dump(mode="json"))
+    return payload
 
 
 @router.get(

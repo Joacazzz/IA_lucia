@@ -2,7 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import Modal from "../components/Modal";
 import { useToast } from "../components/Toasts";
-import { StatusBadge, STATUSES, deptoLabel, fmtDate, useDebounced } from "../utils";
+import {
+  StatusBadge,
+  STATUSES,
+  TRIGGER_LABELS,
+  WORKFLOW_STATES,
+  WORKFLOW_TRANSITIONS,
+  WorkflowStateBadge,
+  deptoLabel,
+  fmtDate,
+  useDebounced,
+} from "../utils";
 
 const PAGE_SIZE = 25;
 const HISTORY_PAGE_SIZE = 20;
@@ -20,6 +30,7 @@ export default function Protocolos({
   const toast = useToast();
   const [fDepto, setFDepto] = useState("");
   const [fStatus, setFStatus] = useState("");
+  const [fWorkflowState, setFWorkflowState] = useState("");
   const [fAtrasados, setFAtrasados] = useState(false);
   const [ordenacao, setOrdenacao] = useState("atualizacao");
   const [meus, setMeus] = useState(false);
@@ -64,13 +75,14 @@ export default function Protocolos({
   }
 
   // Mudou filtro → volta para a primeira página.
-  useEffect(() => { setPage(0); }, [fDepto, fStatus, fAtrasados, ordenacao, q, meus]);
+  useEffect(() => { setPage(0); }, [fDepto, fStatus, fWorkflowState, fAtrasados, ordenacao, q, meus]);
 
   useEffect(() => {
     const ctrl = new AbortController();
     const params = new URLSearchParams({ limit: PAGE_SIZE, offset: page * PAGE_SIZE });
     if (fDepto) params.set("departamento", fDepto);
     if (fStatus) params.set("status", fStatus);
+    if (fWorkflowState) params.set("workflow_state", fWorkflowState);
     if (fAtrasados) params.set("atrasados", "true");
     params.set("ordenar", ordenacao);
     if (meus) params.set("meus", "true");
@@ -84,7 +96,7 @@ export default function Protocolos({
         setLoading(false);
       });
     return () => ctrl.abort();
-  }, [fDepto, fStatus, fAtrasados, ordenacao, meus, q, page, refreshKey, toast]);
+  }, [fDepto, fStatus, fWorkflowState, fAtrasados, ordenacao, meus, q, page, refreshKey, toast]);
 
   useEffect(() => {
     if (!focusProtocolNumber) return undefined;
@@ -225,6 +237,11 @@ export default function Protocolos({
               <option value="">Todos os status</option>
               {STATUSES.map((s) => <option key={s}>{s}</option>)}
             </select>
+            <select className="select" aria-label="Filtrar por estado do workflow" value={fWorkflowState}
+                    onChange={(e) => setFWorkflowState(e.target.value)}>
+              <option value="">Todos os estados</option>
+              {WORKFLOW_STATES.map((state) => <option key={state} value={state}>{state}</option>)}
+            </select>
             <button className={`btn btn-sm ${fAtrasados ? "btn-primary" : "btn-ghost"}`}
                     aria-pressed={fAtrasados} onClick={() => setFAtrasados((value) => !value)}>
               {fAtrasados ? "Só atrasados" : "Filtrar atrasados"}
@@ -244,22 +261,27 @@ export default function Protocolos({
           <div className="empty"><div className="empty-icon">📋</div><div className="empty-text">Nenhum protocolo encontrado</div></div>
         ) : (
           <table style={{ opacity: loading ? 0.6 : 1 }}>
-            <thead><tr><th>Número</th><th>Aberto por</th><th>Origem → destino</th><th>Responsável</th><th>Status</th><th>SLA</th><th>Atualizado</th><th>Data</th><th></th></tr></thead>
+            <thead><tr><th>Número</th><th>Aberto por</th><th>Origem → destino</th><th>Responsável</th><th>Estado</th><th>SLA</th><th>Atualizado</th><th>Data</th><th></th></tr></thead>
             <tbody>
               {data.items.map((p) => (
                 <tr key={p.numero}>
-                  <td><span className="mono">{p.numero}</span></td>
+                  <td>
+                    <span className="mono">{p.numero}</span>
+                    {p.critico && <span className="critical-tag" style={{ marginLeft: 6 }}>Crítico</span>}
+                  </td>
                   <td style={{ color: "var(--t)" }}>{p.criado_por_nome || "—"}</td>
                   <td><span className="depto-tag">{deptoLabel(deptosByKey, p.departamento_origem_chave)} → {deptoLabel(deptosByKey, p.departamento_chave)}</span></td>
                   <td>{p.responsavel_nome || "—"}</td>
-                  <td><StatusBadge status={p.status} /></td>
+                  <td>
+                    <WorkflowStateBadge state={p.workflow_state} />
+                  </td>
                   <td>{p.sla_due_at ? (
                     ["Resolvido", "Cancelado"].includes(p.status) ? "Encerrado" : (
                       new Date(p.sla_due_at) < new Date()
-                        ? <span className="sla-late">Atrasado</span>
+                        ? <span className="sla-late">{p.escalonado_em ? "Escalonado" : "Atrasado"}</span>
                         : fmtDate(p.sla_due_at)
                     )
-                  ) : "—"}</td>
+                  ) : (p.escalonado_em ? <span className="sla-late">Escalonado</span> : "—")}</td>
                   <td>{fmtDate(p.atualizado_em)}</td>
                   <td>{fmtDate(p.criado_em)}</td>
                   <td><button className="btn btn-ghost btn-sm" onClick={() => openProtocolTab(p)}>Abrir</button></td>
@@ -324,7 +346,16 @@ function DetalheProtocolo({ proto, deptosByKey, canUpdate, canComment, onClose, 
   const [historyKey, setHistoryKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [confirmarCancelamento, setConfirmarCancelamento] = useState(null);
+  const [motivoWorkflow, setMotivoWorkflow] = useState("");
+  const [intencaoSelecionada, setIntencaoSelecionada] = useState("");
+  const [mensagemIntencao, setMensagemIntencao] = useState("");
   const commentRef = useRef(null);
+
+  useEffect(() => {
+    setStatus(proto.status);
+    setDescricao(proto.descricao || "");
+    setResponsavelId(String(proto.responsavel_user_id ?? ""));
+  }, [proto.status, proto.descricao, proto.responsavel_user_id, proto.workflow_state]);
 
   useEffect(() => {
     if (!canUpdate) return;
@@ -470,11 +501,71 @@ function DetalheProtocolo({ proto, deptosByKey, canUpdate, canComment, onClose, 
     setSaving(true);
     try {
       const updatedProtocol = await api.patch(`/protocolos/${proto.numero}`, body);
-      toast("Protocolo atualizado");
-      onSaved(updatedProtocol);
+      if (updatedProtocol && updatedProtocol.executado === false && updatedProtocol.aprovacao_pendente) {
+        toast(updatedProtocol.mensagem || "Enviado para aprovação humana.", "info");
+        setHistoryKey((key) => key + 1);
+        onSaved(updatedProtocol.protocolo || proto);
+      } else {
+        toast("Protocolo atualizado");
+        setHistoryKey((key) => key + 1);
+        onSaved(updatedProtocol);
+      }
       setSaving(false);
     } catch (e) {
       toast(e.message, "error");
+      setSaving(false);
+    }
+  }
+
+  async function transicionarWorkflow(paraEstado) {
+    setSaving(true);
+    try {
+      const result = await api.post(`/protocolos/${proto.numero}/transicoes`, {
+        para_estado: paraEstado,
+        motivo: motivoWorkflow.trim() || null,
+        trigger_type: "user",
+      });
+      setMotivoWorkflow("");
+      setHistoryPage(0);
+      setHistoryKey((key) => key + 1);
+      if (result.executado === false && result.aprovacao_pendente) {
+        toast(result.mensagem || "Solicitação enviada para aprovação humana.", "info");
+      } else {
+        toast(result.mensagem || `Estado alterado para ${paraEstado}`);
+      }
+      onSaved(result.protocolo);
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function executarIntencao(event) {
+    event.preventDefault();
+    if (!intencaoSelecionada && !mensagemIntencao.trim()) {
+      toast("Selecione uma intenção ou informe um texto para classificação.", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await api.post(`/protocolos/${proto.numero}/intencao`, {
+        intencao: intencaoSelecionada || null,
+        mensagem: mensagemIntencao.trim() || null,
+        trigger_type: "ia",
+        motivo: mensagemIntencao.trim() || null,
+      });
+      setMensagemIntencao("");
+      setHistoryPage(0);
+      setHistoryKey((key) => key + 1);
+      toast(
+        result.mensagem || `Intenção ${result.intencao_detectada} processada.`,
+        result.executado ? "success" : "info",
+      );
+      onSaved(result.protocolo);
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
       setSaving(false);
     }
   }
@@ -483,12 +574,23 @@ function DetalheProtocolo({ proto, deptosByKey, canUpdate, canComment, onClose, 
   const eventLabels = {
     created: "Protocolo criado",
     status_changed: "Status alterado",
+    workflow_transition: "Transição da máquina de estados",
     description_updated: "Descrição atualizada",
     assigned: "Responsável atribuído",
     unassigned: "Responsável removido",
     department_handoff: "Encaminhado para o próximo setor",
     comment: "Comentário interno",
+    approval_requested: "Aprovação humana solicitada",
+    approval_approved: "Aprovação humana concedida",
+    approval_rejected: "Aprovação humana rejeitada",
+    external_notification_sent: "Notificação externa disparada",
+    sla_warning: "Alerta preventivo de SLA",
+    sla_escalated: "Escalonamento por estouro de SLA",
+    protocol_stalled: "Alerta de protocolo parado",
+    criticality_changed: "Criticidade alterada",
   };
+  const currentWorkflowState = proto.workflow_state || "ABERTO";
+  const nextStates = WORKFLOW_TRANSITIONS[currentWorkflowState] || [];
 
   return (
     <div className="card protocol-detail-page">
@@ -540,10 +642,89 @@ function DetalheProtocolo({ proto, deptosByKey, canUpdate, canComment, onClose, 
           {STATUSES.map((s) => <option key={s}>{s}</option>)}
         </select>
       ) : proto.status)}
+      {row("Estado", (
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <WorkflowStateBadge state={currentWorkflowState} />
+          {proto.critico && <span className="critical-tag">Crítico · exige aprovação p/ encerrar</span>}
+          {proto.escalonado_em && <span className="sla-late">Escalonado em {fmtDate(proto.escalonado_em)}</span>}
+        </span>
+      ))}
+      {proto.bloqueio_motivo && row("Motivo atual", proto.bloqueio_motivo)}
       {proto.departamento_proximo_chave && canUpdate && (
         <div className="queue-handoff-hint">
           Ao resolver esta etapa, o protocolo será encaminhado automaticamente para{" "}
           <strong>{deptoLabel(deptosByKey, proto.departamento_proximo_chave)}</strong>.
+        </div>
+      )}
+      {canUpdate && (
+        <div className="workflow-box">
+          <div className="workflow-box-title">
+            <span>Máquina de estados (transições auditáveis)</span>
+            <WorkflowStateBadge state={currentWorkflowState} />
+          </div>
+          {nextStates.length === 0 ? (
+            <div className="card-sub">Estado terminal alcançado (CONCLUIDO). Nenhuma transição adicional permitida.</div>
+          ) : (
+            <>
+              <input
+                className="fi"
+                type="text"
+                maxLength={500}
+                placeholder="Motivo da transição (opcional — recomendado para BLOQUEADO / AGUARDANDO_DADO)…"
+                value={motivoWorkflow}
+                onChange={(event) => setMotivoWorkflow(event.target.value)}
+              />
+              <div className="workflow-actions">
+                {nextStates.map((nextState) => (
+                  <button
+                    key={nextState}
+                    type="button"
+                    className={`btn btn-sm ${nextState === "CONCLUIDO" ? "btn-primary" : "btn-ghost"}`}
+                    disabled={saving}
+                    onClick={() => transicionarWorkflow(nextState)}
+                  >
+                    → {nextState}
+                    {nextState === "CONCLUIDO" && proto.critico ? " (aprovação)" : ""}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+
+          <form onSubmit={executarIntencao} style={{ borderTop: "1px solid var(--b)", paddingTop: 10, display: "grid", gap: 8 }}>
+            <div className="workflow-box-title">
+              <span>Executar por intenção (IA → motor determinístico)</span>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <select
+                className="select"
+                aria-label="Intenção classificada"
+                value={intencaoSelecionada}
+                onChange={(event) => setIntencaoSelecionada(event.target.value)}
+              >
+                <option value="">Classificar pelo texto</option>
+                <option value="iniciar_atendimento">iniciar_atendimento → EM_EXECUCAO</option>
+                <option value="solicitar_dados">solicitar_dados → AGUARDANDO_DADO</option>
+                <option value="fornecer_dados">fornecer_dados → EM_EXECUCAO</option>
+                <option value="bloquear">bloquear → BLOQUEADO</option>
+                <option value="desbloquear">desbloquear → EM_EXECUCAO</option>
+                <option value="reabrir">reabrir → ABERTO</option>
+                <option value="concluir">concluir → CONCLUIDO</option>
+                <option value="notificar_externo">notificar_externo → Aprovação humana</option>
+              </select>
+              <input
+                className="fi"
+                style={{ flex: 1, minWidth: 160 }}
+                type="text"
+                placeholder="Mensagem ou contexto da ação…"
+                value={mensagemIntencao}
+                onChange={(event) => setMensagemIntencao(event.target.value)}
+              />
+              <button className="btn btn-primary btn-sm" type="submit" disabled={saving}>
+                Executar regra
+              </button>
+            </div>
+          </form>
         </div>
       )}
       </section>
@@ -595,7 +776,20 @@ function DetalheProtocolo({ proto, deptosByKey, canUpdate, canComment, onClose, 
                   <strong>{eventLabels[item.event] || item.event}</strong>
                   <span>{fmtDate(item.created_at)}</span>
                 </div>
-                <div className="protocol-history-meta">{item.actor_nome} · {item.actor_role}</div>
+                <div className="protocol-history-meta" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                  <span>{item.actor_nome} · {item.actor_role}</span>
+                  {item.trigger_type && (
+                    <span className="trigger-pill">
+                      {TRIGGER_LABELS[item.trigger_type] || item.trigger_type}
+                      {item.trigger_source ? ` · ${item.trigger_source}` : ""}
+                    </span>
+                  )}
+                  {(item.from_state || item.to_state) && (
+                    <span className="trigger-pill">
+                      {item.from_state || "—"} → {item.to_state || "—"}
+                    </span>
+                  )}
+                </div>
                 {item.comentario && <p className="protocol-comment">{item.comentario}</p>}
                 {Object.keys(item.details || {}).length > 0 && (
                   <div className="protocol-history-meta">
@@ -640,6 +834,7 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
     departamento_chave: "",
     departamento_proximo_chave: "",
     descricao: "",
+    critico: false,
   });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
@@ -731,6 +926,19 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
       </div>
       <div className="fg"><label className="fl">Descrição *</label>
         <textarea className="ft" placeholder="Descreva detalhadamente…" value={f.descricao} onChange={set("descricao")} /></div>
+      <label className="role-permission" style={{ paddingTop: 2 }}>
+        <input
+          type="checkbox"
+          checked={f.critico}
+          onChange={(event) => setF((previous) => ({ ...previous, critico: event.target.checked }))}
+        />
+        <span>
+          <strong>Protocolo crítico</strong>
+          <span className="form-hint" style={{ display: "block", marginTop: 2 }}>
+            Exige aprovação humana (Human-in-the-Loop) antes de ser concluído ou cancelado.
+          </span>
+        </span>
+      </label>
     </Modal>
   );
 }

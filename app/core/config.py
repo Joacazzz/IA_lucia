@@ -23,6 +23,15 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str = "admin@lucia.com"
     ADMIN_PASSWORD: str = ""
 
+    # Motor de SLA, escalonamento e aprovações humanas (Human-in-the-Loop).
+    SLA_WORKER_ENABLED: bool = True
+    SLA_CHECK_INTERVAL_SECONDS: int = 60
+    SLA_WARNING_MINUTES: int = 60
+    STALLED_PROTOCOL_HOURS: int = 24
+    ALERT_WEBHOOK_URL: str = ""
+    ALERT_WEBHOOK_SECRET: str = ""
+    REQUIRE_APPROVAL_FOR_CONFIG_CHANGES: bool = False
+
     @model_validator(mode="after")
     def _validar(self):
         if self.DATABASE_URL.startswith("postgres://"):

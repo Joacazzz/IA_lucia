@@ -5,6 +5,20 @@ from typing import Annotated, Literal, Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, field_validator
 
 Status = Literal["Aberto", "Em andamento", "Resolvido", "Cancelado"]
+WorkflowState = Literal[
+    "ABERTO",
+    "AGUARDANDO_DADO",
+    "EM_EXECUCAO",
+    "BLOQUEADO",
+    "CONCLUIDO",
+]
+TriggerType = Literal["user", "ia", "worker", "approval", "webhook"]
+ApprovalAction = Literal[
+    "encerrar_protocolo_critico",
+    "notificacao_externa",
+    "alterar_configuracao",
+]
+ApprovalStatus = Literal["PENDENTE", "APROVADA", "REJEITADA"]
 
 
 def _normalize_email(value):
@@ -232,6 +246,8 @@ class DepartamentoOut(ORM):
 
 class DepartamentoUpdate(BaseModel):
     sla_horas: Optional[int] = Field(default=None, ge=1, le=8760)
+    solicitar_aprovacao: bool = False
+    motivo: Optional[str] = Field(default=None, max_length=500)
 
 
 # ── Protocolos ──
@@ -240,12 +256,16 @@ class ProtoCreate(BaseModel):
     departamento_chave: str
     departamento_proximo_chave: Optional[str] = None
     descricao: str = Field(min_length=1, max_length=10_000)
+    critico: bool = False
 
 
 class ProtoUpdate(BaseModel):
     status: Optional[Status] = None
+    workflow_state: Optional[WorkflowState] = None
     descricao: Optional[str] = Field(default=None, max_length=10_000)
     responsavel_user_id: Optional[int] = None
+    critico: Optional[bool] = None
+    motivo: Optional[str] = Field(default=None, max_length=500)
 
 
 class ProtocoloOut(ORM):
@@ -262,10 +282,87 @@ class ProtocoloOut(ORM):
     responsavel_nome: Optional[str] = None
     sla_horas: Optional[int] = None
     sla_due_at: Optional[UtcDateTime] = None
+    sla_warning_sent_at: Optional[UtcDateTime] = None
+    sla_breached_sent_at: Optional[UtcDateTime] = None
+    escalonado_em: Optional[UtcDateTime] = None
+    stalled_alert_sent_at: Optional[UtcDateTime] = None
     resolvido_em: Optional[UtcDateTime] = None
     status: str
+    workflow_state: WorkflowState = "ABERTO"
+    critico: bool = False
+    bloqueio_motivo: Optional[str] = None
     criado_em: UtcDateTime
     atualizado_em: UtcDateTime
+
+
+class ProtocoloTransicaoIn(BaseModel):
+    para_estado: WorkflowState
+    motivo: Optional[str] = Field(default=None, max_length=500)
+    trigger_type: TriggerType = "user"
+    trigger_source: Optional[str] = Field(default=None, max_length=120)
+
+
+class ProtocoloIntencaoIn(BaseModel):
+    intencao: Optional[str] = Field(default=None, max_length=60)
+    mensagem: Optional[str] = Field(default=None, max_length=2000)
+    confianca: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    modelo: Optional[str] = Field(default=None, max_length=80)
+    trigger_type: TriggerType = "ia"
+    trigger_source: Optional[str] = Field(default=None, max_length=120)
+    motivo: Optional[str] = Field(default=None, max_length=500)
+    dados: dict[str, object] = Field(default_factory=dict)
+
+
+class AprovacaoCreateIn(BaseModel):
+    acao: ApprovalAction
+    protocolo_numero: Optional[str] = Field(default=None, max_length=40)
+    departamento_chave: Optional[str] = Field(default=None, max_length=40)
+    payload: dict[str, object] = Field(default_factory=dict)
+    motivo: Optional[str] = Field(default=None, max_length=500)
+    solicitante_tipo: TriggerType = "user"
+    trigger_source: Optional[str] = Field(default=None, max_length=120)
+
+
+class AprovacaoDecisaoIn(BaseModel):
+    comentario: Optional[str] = Field(default=None, max_length=500)
+
+
+class AprovacaoOut(ORM):
+    id: int
+    acao: str
+    status: str
+    protocol_id: Optional[int] = None
+    protocolo_numero: Optional[str] = None
+    departamento_chave: Optional[str] = None
+    payload: dict[str, object] = Field(default_factory=dict)
+    motivo: Optional[str] = None
+    solicitante_tipo: str
+    solicitante_user_id: Optional[int] = None
+    solicitante_nome: str
+    aprovador_user_id: Optional[int] = None
+    aprovador_nome: Optional[str] = None
+    decisao_comentario: Optional[str] = None
+    criado_em: UtcDateTime
+    decidido_em: Optional[UtcDateTime] = None
+    executado_em: Optional[UtcDateTime] = None
+
+
+class WorkflowExecucaoOut(BaseModel):
+    executado: bool
+    mensagem: str
+    intencao_detectada: Optional[str] = None
+    confianca: Optional[float] = None
+    protocolo: ProtocoloOut
+    aprovacao_pendente: Optional[AprovacaoOut] = None
+
+
+class SlaScanOut(BaseModel):
+    verificados: int
+    alertas_pre_sla: int
+    escalonamentos_sla: int
+    alertas_parados: int
+    webhooks_enviados: int
+    eventos: list[dict[str, object]] = Field(default_factory=list)
 
 
 class ProtocoloComentarioIn(BaseModel):
@@ -300,11 +397,15 @@ class MencaoListaOut(BaseModel):
 class ProtocoloHistoricoOut(ORM):
     id: int
     event: str
-    details: dict[str, str | int | None] = Field(default_factory=dict)
+    details: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
     comentario: Optional[str] = None
     actor_id: int
     actor_nome: str
     actor_role: str
+    trigger_type: str = "user"
+    trigger_source: Optional[str] = None
+    from_state: Optional[str] = None
+    to_state: Optional[str] = None
     created_at: UtcDateTime
 
 

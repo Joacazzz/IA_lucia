@@ -10,6 +10,8 @@ PERMISSIONS = (
     {"codigo": "usuarios.update", "descricao": "Editar e desativar usuários"},
     {"codigo": "roles.read", "descricao": "Consultar roles e permissões"},
     {"codigo": "roles.create", "descricao": "Criar roles"},
+    {"codigo": "aprovacoes.read", "descricao": "Consultar pendências de aprovação"},
+    {"codigo": "aprovacoes.decide", "descricao": "Aprovar ou rejeitar ações sensíveis"},
 )
 
 PERMISSION_CODES = frozenset(permission["codigo"] for permission in PERMISSIONS)
@@ -20,9 +22,11 @@ PERMISSION_WEIGHTS = {
     "protocolos.read": 2,
     "protocolos.create": 3,
     "protocolos.update": 4,
+    "aprovacoes.read": 5,
     "departamentos.update": 10,
     "usuarios.read": 10,
     "roles.read": 10,
+    "aprovacoes.decide": 15,
     "usuarios.update": 20,
     "usuarios.create": 20,
     "roles.create": 20,
@@ -57,6 +61,7 @@ ROLE_DEFAULTS = {
         "nome": "Atendente",
         "descricao": "Consulta o dashboard e gerencia o atendimento de protocolos.",
         "permissoes": [
+            "aprovacoes.read",
             "dashboard.read",
             "departamentos.read",
             "protocolos.create",

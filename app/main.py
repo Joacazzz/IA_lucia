@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -7,6 +8,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy import select
 
 from .api.routers import (
+    aprovacoes,
     auth,
     dashboard,
     departamentos,
@@ -21,6 +23,7 @@ from .db.database import get_db
 from .db.models import User
 from .db.seed import init_db
 from .services.realtime import manager
+from .services.sla_worker import run_sla_worker_loop
 
 logging.basicConfig(level=logging.INFO)
 
@@ -28,7 +31,20 @@ logging.basicConfig(level=logging.INFO)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
-    yield
+    stop_event = asyncio.Event()
+    worker_task = None
+    if settings.SLA_WORKER_ENABLED:
+        worker_task = asyncio.create_task(run_sla_worker_loop(stop_event))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        if worker_task is not None:
+            worker_task.cancel()
+            try:
+                await worker_task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(title="API Sistema Lucía", version="2.1.0", lifespan=lifespan)
@@ -42,8 +58,9 @@ app.add_middleware(
     expose_headers=["X-Total-Count"],
 )
 
-for r in (auth, departamentos, protocolos, usuarios, dashboard, roles, notificacoes):
+for r in (auth, departamentos, protocolos, usuarios, dashboard, roles, notificacoes, aprovacoes):
     app.include_router(r.router)
+app.include_router(aprovacoes.workflows_router)
 
 
 @app.get("/", tags=["Sistema"])

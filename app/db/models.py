@@ -9,6 +9,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import JSON
@@ -130,6 +131,13 @@ class Protocol(Base):
     )
     descricao: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(40), index=True)
+    workflow_state: Mapped[str] = mapped_column(
+        String(40), default="ABERTO", server_default="ABERTO", index=True
+    )
+    critico: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", index=True
+    )
+    bloqueio_motivo: Mapped[str | None] = mapped_column(Text, nullable=True)
     criado_em: Mapped[dt.datetime] = mapped_column(DateTime, index=True)
     atualizado_em: Mapped[dt.datetime] = mapped_column(DateTime)
     legacy_assigned_atendente_id: Mapped[int | None] = mapped_column(
@@ -140,6 +148,10 @@ class Protocol(Base):
     )
     sla_horas: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sla_due_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    sla_warning_sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    sla_breached_sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    escalonado_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    stalled_alert_sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     resolvido_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     cancelado_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -157,7 +169,54 @@ class ProtocolHistory(Base):
     actor_id: Mapped[int] = mapped_column(Integer)
     actor_nome: Mapped[str] = mapped_column(String(200))
     actor_role: Mapped[str] = mapped_column(String(40))
+    trigger_type: Mapped[str] = mapped_column(
+        String(40), default="user", server_default="user", nullable=False
+    )
+    trigger_source: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    from_state: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    to_state: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, index=True)
+
+
+@event.listens_for(ProtocolHistory, "before_update")
+@event.listens_for(ProtocolHistory, "before_delete")
+def _prevent_protocol_history_mutation(_mapper, _connection, _target) -> None:
+    raise ValueError("O histórico de protocolos é imutável e não pode ser alterado ou excluído.")
+
+
+class ApprovalRequest(Base):
+    __tablename__ = "aprovacoes"
+    __table_args__ = (
+        Index("ix_aprovacoes_status_criado", "status", "criado_em"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    acao: Mapped[str] = mapped_column(String(60), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="PENDENTE", index=True)
+    protocol_id: Mapped[int | None] = mapped_column(
+        ForeignKey("protocolos.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    protocolo_numero: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    departamento_chave: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    motivo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    solicitante_tipo: Mapped[str] = mapped_column(String(40), default="user", server_default="user")
+    solicitante_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    solicitante_nome: Mapped[str] = mapped_column(String(200))
+    aprovador_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    aprovador_nome: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    decisao_comentario: Mapped[str | None] = mapped_column(Text, nullable=True)
+    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    decidido_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    executado_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class MentionNotification(Base):

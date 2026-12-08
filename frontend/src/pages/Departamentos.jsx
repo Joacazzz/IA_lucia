@@ -26,14 +26,19 @@ function DepartamentoCard({ depto, canUpdate, onUpdated }) {
     setSlaHoras(depto.sla_horas ?? "");
   }, [depto.sla_horas]);
 
-  async function salvarSla() {
+  async function salvarSla(solicitarAprovacao = false) {
     const body = {
       sla_horas: slaHoras === "" ? null : Number(slaHoras),
+      solicitar_aprovacao: solicitarAprovacao,
     };
     setSaving(true);
     try {
-      await api.patch(`/departamentos/${depto.chave}`, body);
-      toast("SLA atualizado");
+      const result = await api.patch(`/departamentos/${depto.chave}`, body);
+      if (result && result.executado === false && result.aprovacao_pendente) {
+        toast(result.mensagem || "Alteração enviada para aprovação humana.", "info");
+      } else {
+        toast("SLA atualizado");
+      }
       onUpdated();
     } catch (error) {
       toast(error.message, "error");
@@ -68,10 +73,19 @@ function DepartamentoCard({ depto, canUpdate, onUpdated }) {
               value={slaHoras}
               onChange={(event) => setSlaHoras(event.target.value)}
             />
-            <button className="btn btn-primary btn-sm" onClick={salvarSla} disabled={saving}>
+            <button className="btn btn-primary btn-sm" onClick={() => salvarSla(false)} disabled={saving}>
               {saving ? "Salvando…" : "Salvar"}
             </button>
           </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ marginTop: 8, width: "100%", justifyContent: "center" }}
+            onClick={() => salvarSla(true)}
+            disabled={saving}
+          >
+            Solicitar alteração via aprovação
+          </button>
         </div>
       )}
     </div>

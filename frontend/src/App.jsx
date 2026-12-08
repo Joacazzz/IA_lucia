@@ -6,6 +6,7 @@ import Modal from "./components/Modal";
 import { useToast } from "./components/Toasts";
 import { useRealtime } from "./hooks/useRealtime";
 import { createId } from "./utils/id";
+import Aprovacoes from "./pages/Aprovacoes";
 import Departamentos from "./pages/Departamentos";
 import Mencoes from "./pages/Mencoes";
 import Notificacoes from "./pages/Notificacoes";
@@ -19,6 +20,7 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 const TITLES = {
   dashboard: "Visão geral",
   protocolos: "Protocolos",
+  aprovacoes: "Aprovações",
   departamentos: "Departamentos",
   notificacoes: "Notificações",
   mencoes: "Menções",
@@ -79,6 +81,7 @@ export default function App() {
   const [page, setPage] = useState("dashboard");
   const [deptos, setDeptos] = useState([]);
   const [abertos, setAbertos] = useState(0);
+  const [pendingApprovals, setPendingApprovals] = useState(0);
   const [unreadMentions, setUnreadMentions] = useState(0);
   const [focusProtocolNumber, setFocusProtocolNumber] = useState(null);
   const [senhaModalAberto, setSenhaModalAberto] = useState(false);
@@ -173,6 +176,18 @@ export default function App() {
     refreshMentionCount();
   }, [refreshMentionCount, refreshKey]);
 
+  useEffect(() => {
+    if (!token || API_CONFIG_ERROR || !can("aprovacoes.read")) {
+      setPendingApprovals(0);
+      return;
+    }
+    const controller = new AbortController();
+    api.get("/aprovacoes?status=PENDENTE", { signal: controller.signal })
+      .then((items) => setPendingApprovals(Array.isArray(items) ? items.length : 0))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [token, refreshKey, can]);
+
   // Coalesce event bursts, but don't postpone refresh indefinitely during a stream.
   const timer = useRef(null);
   const scheduleRealtimeRefresh = useCallback(() => {
@@ -238,6 +253,7 @@ export default function App() {
   const nav = [
     { id: "dashboard", icon: "◈", label: "Dashboard", permission: "dashboard.read" },
     { id: "protocolos", icon: "📋", label: "Protocolos", permission: "protocolos.read", badge: abertos || null },
+    { id: "aprovacoes", icon: "✓", label: "Aprovações", permission: "aprovacoes.read", notif: pendingApprovals || null },
     { id: "departamentos", icon: "🏢", label: "Departamentos", permission: "departamentos.read" },
     { id: "roles", icon: "🔐", label: "Roles e permissões", permission: "roles.read", sector: true },
     { id: "usuarios", icon: "👥", label: "Usuários", permission: "usuarios.read" },
@@ -327,6 +343,15 @@ export default function App() {
             {page === "dashboard" && can("dashboard.read") && <Dashboard deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} theme={theme} />}
           </Suspense>
             {page === "protocolos" && can("protocolos.read") && <Protocolos deptos={deptos} deptosByKey={deptosByKey} refreshKey={refreshKey} onChanged={bump} permissions={user?.permissoes || []} user={user} focusProtocolNumber={focusProtocolNumber} onProtocolFocused={clearFocusProtocol} />}
+            {page === "aprovacoes" && can("aprovacoes.read") && (
+              <Aprovacoes
+                canDecide={can("aprovacoes.decide")}
+                canScanSla={can("departamentos.update")}
+                refreshKey={refreshKey}
+                onChanged={bump}
+                onOpenProtocol={openMentionedProtocol}
+              />
+            )}
             {page === "departamentos" && can("departamentos.read") && <Departamentos deptos={deptos} canUpdate={can("departamentos.update")} onUpdated={reloadDeptos} />}
             {page === "roles" && canManageRoles && <Roles />}
             {page === "usuarios" && can("usuarios.read") && (

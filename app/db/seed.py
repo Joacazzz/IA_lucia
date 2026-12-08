@@ -51,9 +51,19 @@ def _seed_roles(db) -> None:
     for chave, defaults in ROLE_DEFAULTS.items():
         role = db.query(Role).filter_by(chave=chave).first()
         if role:
-            if chave == "admin":
-                if role.sistema:
-                    required = {"departamentos.update", "usuarios.update"}
+            if role.sistema:
+                if chave == "admin":
+                    required = {
+                        "departamentos.update",
+                        "usuarios.update",
+                        "aprovacoes.read",
+                        "aprovacoes.decide",
+                    }
+                    missing = required.difference(role.permissoes)
+                    if missing:
+                        role.permissoes = [*role.permissoes, *sorted(missing)]
+                elif chave == "atendente":
+                    required = {"aprovacoes.read"}
                     missing = required.difference(role.permissoes)
                     if missing:
                         role.permissoes = [*role.permissoes, *sorted(missing)]
