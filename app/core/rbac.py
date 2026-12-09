@@ -70,6 +70,11 @@ ROLE_LEVELS = {
 
 ADMIN_MANAGEABLE_ROLES = frozenset({"user", "operator", "atendente"})
 ELEVATED_ROLES = frozenset({"admin", "master"})
+MASTER_ONLY_PERMISSIONS = frozenset({
+    "users:manage_all",
+    "memory:audit",
+    "system:config",
+})
 PRIVILEGED_ADMIN_ONLY_PERMISSIONS = frozenset({
     "users:manage_ops",
     "users:manage_all",

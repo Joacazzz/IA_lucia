@@ -22,9 +22,28 @@ from .realtime import manager
 log = logging.getLogger("lucia.sla_worker")
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Bloqueia redirecionamentos: evita que o webhook seja desviado (SSRF via 30x)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+_webhook_opener = urllib.request.build_opener(_NoRedirectHandler)
+
+
 def dispatch_webhook(url: str, payload: dict, secret: str = "") -> bool:
-    """Envia alerta JSON para um webhook HTTP(S) configurado."""
-    if not url or not url.startswith(("http://", "https://")):
+    """Envia alerta JSON para o webhook HTTP(S) configurado pelo administrador.
+
+    Segurança (anti-SSRF): somente a URL definida em ``ALERT_WEBHOOK_URL`` é aceita.
+    URLs vindas de payloads de usuários/IA nunca são chamadas pelo servidor.
+    """
+    configured = (settings.ALERT_WEBHOOK_URL or "").strip()
+    if not url or not configured or url.strip() != configured:
+        if url:
+            log.warning("Webhook bloqueado: destino diferente de ALERT_WEBHOOK_URL.")
+        return False
+    if not url.startswith(("http://", "https://")):
         return False
     body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
     headers = {
@@ -36,7 +55,7 @@ def dispatch_webhook(url: str, payload: dict, secret: str = "") -> bool:
         headers["X-Lucia-Signature"] = f"sha256={signature}"
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with _webhook_opener.open(req, timeout=5) as resp:
             return 200 <= getattr(resp, "status", 200) < 300
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         log.warning("Falha ao disparar webhook (%s): %s", url, exc)

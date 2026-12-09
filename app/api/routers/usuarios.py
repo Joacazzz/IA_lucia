@@ -14,14 +14,19 @@ router = APIRouter(prefix="/usuarios", tags=["Usuários"])
 @router.get(
     "",
     response_model=list[UsuarioOut],
-    dependencies=[Depends(require_any_permission("usuarios.read", "users:manage_ops", "users:manage_all"))],
 )
 def listar(
     db=Depends(get_db),
+    current_user: dict = Depends(
+        require_any_permission("usuarios.read", "users:manage_ops", "users:manage_all")
+    ),
 ):
+    tenant = current_user.get("tenant_key") or "default"
     return [
         resolve_user(user, db)
-        for user in db.scalars(select(User).order_by(User.id))
+        for user in db.scalars(
+            select(User).where(User.tenant_key == tenant).order_by(User.id)
+        )
     ]
 
 

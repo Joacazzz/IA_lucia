@@ -4,6 +4,7 @@ import datetime as dt
 from pathlib import Path
 import re
 from typing import Literal, Optional
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
@@ -45,7 +46,7 @@ from ...schemas import (
     ProtocoloTransicaoIn,
     ProtoUpdate,
     Status,
-    UsuarioOut,
+    UsuarioPublicoOut,
     WorkflowExecucaoOut,
     WorkflowState,
 )
@@ -161,6 +162,7 @@ def _usuarios_mencionaveis(db, protocolo: Protocol) -> list[User]:
         select(User)
         .where(
             User.ativo.is_(True),
+            User.tenant_key == (protocolo.tenant_key or "default"),
             or_(
                 User.papel.in_(("admin", "master")),
                 User.id == protocolo.criado_por_user_id,
@@ -257,7 +259,7 @@ def listar(
     return list(db.scalars(statement))
 
 
-@router.get("/{numero}/mencionaveis", response_model=list[UsuarioOut])
+@router.get("/{numero}/mencionaveis", response_model=list[UsuarioPublicoOut])
 def usuarios_mencionaveis(
     numero: str,
     db=Depends(get_db),
@@ -271,7 +273,7 @@ def usuarios_mencionaveis(
     return _usuarios_mencionaveis(db, protocolo)
 
 
-@router.get("/responsaveis-disponiveis", response_model=list[UsuarioOut])
+@router.get("/responsaveis-disponiveis", response_model=list[UsuarioPublicoOut])
 def responsaveis_disponiveis(
     departamento: str,
     db=Depends(get_db),
@@ -286,6 +288,7 @@ def responsaveis_disponiveis(
         select(User)
         .where(
             User.ativo.is_(True),
+            User.tenant_key == (_user.get("tenant_key") or "default"),
             User.departamento_chave == departamento,
         )
         .order_by(User.nome)
@@ -977,12 +980,20 @@ def baixar_anexo(
         raise HTTPException(404, "Anexo não encontrado.")
     disposition = "attachment" if download else "inline"
     safe_name = _sanitize_filename(anexo.nome_arquivo, "")
+    ascii_name = (
+        safe_name.encode("ascii", "ignore").decode("ascii").strip() or "anexo"
+    )
     return Response(
         content=anexo.conteudo,
         media_type=anexo.content_type,
         headers={
             "X-Content-Type-Options": "nosniff",
-            "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+            "Content-Disposition": (
+                f'{disposition}; filename="{ascii_name}"; '
+                f"filename*=UTF-8''{quote(safe_name, safe='')}"
+            ),
+            # Impede execução de scripts caso o arquivo seja aberto direto na origem da API.
+            "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
             "Cache-Control": "private, max-age=300",
         },
     )

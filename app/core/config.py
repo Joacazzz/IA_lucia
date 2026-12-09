@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     MEMORY_SHORT_TERM_MAX_ITEMS: int = 40
     MEMORY_EMBEDDING_DIMS: int = 64
 
+    # Segurança HTTP.
+    ENABLE_API_DOCS: bool = True          # desative (false) em produção para ocultar /docs
+    ENABLE_HSTS: bool = False             # ative quando a API for servida somente via HTTPS
+    MAX_REQUEST_BODY_BYTES: int = 40 * 1024 * 1024  # 5 anexos de 5 MB em base64 + margem
+    WS_MAX_MESSAGE_BYTES: int = 16_384
+    WS_MAX_MESSAGES_PER_MINUTE: int = 120
+
     @model_validator(mode="after")
     def _validar(self):
         if self.DATABASE_URL.startswith("postgres://"):

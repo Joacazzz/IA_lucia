@@ -30,6 +30,11 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
 log = logging.getLogger("lucia.auth")
 LOGIN_WINDOW_SECONDS = 15 * 60
 LOGIN_MAX_ATTEMPTS = 5
+# Limite por conta (independente do IP): mitiga força bruta distribuída / IP rotativo.
+LOGIN_MAX_ATTEMPTS_PER_ACCOUNT = 20
+# Hash fictício para igualar o tempo de resposta quando o e-mail não existe
+# (evita enumeração de usuários por timing attack).
+_DUMMY_PASSWORD_HASH = hash_password("lucia-dummy-password-timing-guard")
 
 
 def _login_bucket(email: str, client_ip: str, now: dt.datetime) -> tuple[str, dt.datetime]:
@@ -70,7 +75,8 @@ def _clear_login_attempts(email: str, client_ip: str, db) -> None:
 def login(body: LoginIn, request: Request, db=Depends(get_db)):
     client_ip = request.client.host if request.client else "unknown"
     attempts = _record_login_attempt(body.email, client_ip, db)
-    if attempts > LOGIN_MAX_ATTEMPTS:
+    account_attempts = _record_login_attempt(body.email, "*", db)
+    if attempts > LOGIN_MAX_ATTEMPTS or account_attempts > LOGIN_MAX_ATTEMPTS_PER_ACCOUNT:
         log.warning("Login bloqueado: ip=%s tentativas=%s", client_ip, attempts)
         now = dt.datetime.now(dt.timezone.utc)
         _, window_end = _login_bucket(body.email, client_ip, now)
@@ -82,10 +88,14 @@ def login(body: LoginIn, request: Request, db=Depends(get_db)):
         )
 
     user = db.scalar(select(User).where(User.email == body.email, User.ativo.is_(True)))
-    if not user or not verify_password(body.password, user.senha_hash):
+    password_ok = verify_password(
+        body.password, user.senha_hash if user else _DUMMY_PASSWORD_HASH
+    )
+    if not user or not password_ok:
         log.warning("Falha de login: ip=%s tentativa=%s", client_ip, attempts)
         raise HTTPException(401, "E-mail ou senha incorretos.")
     _clear_login_attempts(body.email, client_ip, db)
+    _clear_login_attempts(body.email, "*", db)
     user = resolve_user(user, db)
     return {
         "access_token": create_token(

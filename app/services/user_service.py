@@ -20,6 +20,19 @@ class UserService:
     """Regras de domínio obrigatórias para criação, edição, rebaixamento e exclusão de usuários."""
 
     @staticmethod
+    def _get_target_in_tenant(db, actor: dict, user_id: int) -> User:
+        """Busca o usuário-alvo restrito ao tenant do ator (anti-IDOR entre tenants)."""
+        user = db.scalar(
+            select(User).where(
+                User.id == user_id,
+                User.tenant_key == (actor.get("tenant_key") or "default"),
+            )
+        )
+        if not user:
+            raise HTTPException(404, "Usuário não encontrado.")
+        return user
+
+    @staticmethod
     def _actor_can_manage_all(actor: dict) -> bool:
         return (
             actor.get("papel") == "master"
@@ -119,9 +132,7 @@ class UserService:
         user_id: int,
         body: UsuarioUpdate,
     ) -> tuple[dict, bool]:
-        user = db.get(User, user_id)
-        if not user:
-            raise HTTPException(404, "Usuário não encontrado.")
+        user = cls._get_target_in_tenant(db, actor, user_id)
 
         fields = body.model_dump(exclude_unset=True)
         if not fields:
@@ -241,9 +252,7 @@ class UserService:
 
     @classmethod
     def reset_password(cls, db, actor: dict, user_id: int, senha_nova: str) -> User:
-        user = db.get(User, user_id)
-        if not user:
-            raise HTTPException(404, "Usuário não encontrado.")
+        user = cls._get_target_in_tenant(db, actor, user_id)
         cls._enforce_admin_ceiling(db, actor, existing_target=user)
         user.senha_hash = hash_password(senha_nova)
         user.auth_version += 1
@@ -252,9 +261,7 @@ class UserService:
 
     @classmethod
     def delete_user(cls, db, actor: dict, user_id: int) -> int:
-        user = db.get(User, user_id)
-        if not user:
-            raise HTTPException(404, "Usuário não encontrado.")
+        user = cls._get_target_in_tenant(db, actor, user_id)
         cls._enforce_admin_ceiling(db, actor, existing_target=user)
         cls._ensure_not_last_active_master(db, user)
         if user.id == actor["id"]:

@@ -109,7 +109,7 @@ class ORM(BaseModel):
 # ── Auth ──
 class LoginIn(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(min_length=1, max_length=256)
 
     @field_validator("email", mode="before")
     @classmethod
@@ -154,7 +154,7 @@ class WSTicketOut(BaseModel):
 
 
 class TrocarSenhaIn(BaseModel):
-    senha_atual: str
+    senha_atual: str = Field(min_length=1, max_length=256)
     senha_nova: str = Field(min_length=8, max_length=72)
 
 
@@ -175,6 +175,21 @@ class UsuarioOut(ORM):
     departamento_icone: Optional[str] = None
     ativo: bool
     permissoes: list[str] = Field(default_factory=list)
+
+
+class UsuarioPublicoOut(ORM):
+    """Projeção mínima de usuário para listas abertas (menções, responsáveis).
+
+    Não expõe dados pessoais sensíveis (CPF, telefone) nem a matriz de permissões.
+    """
+    id: int
+    nome: str
+    email: str
+    foto_perfil: Optional[str] = None
+    status_presenca: PresenceStatus = "disponivel"
+    papel: str
+    departamento_chave: Optional[str] = None
+    ativo: bool
 
 
 class PerfilUpdateIn(BaseModel):

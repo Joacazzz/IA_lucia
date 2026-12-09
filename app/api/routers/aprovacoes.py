@@ -1,13 +1,15 @@
 """Endpoints de Aprovação Humana (Human-in-the-Loop) e governança de workflows/SLA."""
 import datetime as dt
+import json
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from pydantic import ValidationError
 from sqlalchemy import case, or_, select
 
 from ...core.access import protocol_departments, protocol_filter
 from ...core.config import settings
-from ...core.rbac import is_admin_or_master
+from ...core.rbac import is_admin_or_master, is_master
 from ...core.security import get_current_user, require_any_permission, require_permission
 from ...core.workflow import (
     INTENT_RULES,
@@ -26,6 +28,7 @@ from ...schemas import (
     AprovacaoCreateIn,
     AprovacaoDecisaoIn,
     AprovacaoOut,
+    DepartamentoUpdate,
     SlaScanOut,
 )
 from ...services.memory import generate_protocol_snapshot
@@ -38,6 +41,33 @@ workflows_router = APIRouter(prefix="/workflows", tags=["Workflows"])
 
 def _utc_now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+_CONFIG_ALLOWED_FIELDS = frozenset({
+    "nome", "icone", "ramal", "email", "horario", "descricao", "ativo", "sla_horas",
+})
+_CONFIG_MASTER_ONLY_FIELDS = frozenset({
+    "nome", "icone", "ramal", "email", "horario", "descricao", "ativo",
+})
+_ALLOWED_CLOSE_STATUS = frozenset({"Resolvido", "Cancelado"})
+_MAX_PAYLOAD_BYTES = 16_384
+
+
+def _sanitize_config_payload(payload: dict) -> dict:
+    """Valida o payload de alteração de setor pelo mesmo schema do PATCH (anti mass-assignment)."""
+    unknown = set(payload or {}) - _CONFIG_ALLOWED_FIELDS
+    if unknown:
+        raise HTTPException(400, f"Campos não permitidos na configuração: {', '.join(sorted(unknown))}.")
+    try:
+        validated = DepartamentoUpdate.model_validate(payload or {})
+    except ValidationError as exc:
+        raise HTTPException(422, "Payload de configuração inválido.") from exc
+    cleaned = validated.model_dump(exclude_unset=True, include=set(_CONFIG_ALLOWED_FIELDS))
+    if "nome" in cleaned and not (cleaned["nome"] or "").strip():
+        raise HTTPException(400, "O nome do departamento não pode ficar vazio.")
+    if "ativo" in cleaned and cleaned["ativo"] is None:
+        raise HTTPException(400, "O campo ativo não pode ser nulo.")
+    return cleaned
 
 
 def _approval_scope_filter(user: dict):
@@ -80,6 +110,9 @@ def solicitar_aprovacao(
     permissoes = set(user.get("permissoes", []))
     protocol = None
     dept_key = body.departamento_chave
+    payload = dict(body.payload or {})
+    if len(json.dumps(payload, default=str)) > _MAX_PAYLOAD_BYTES:
+        raise HTTPException(413, "Payload da solicitação muito grande.")
 
     if body.acao in {"encerrar_protocolo_critico", "notificacao_externa"}:
         if "protocolos.update" not in permissoes:
@@ -105,11 +138,22 @@ def solicitar_aprovacao(
         )
         if not dept:
             raise HTTPException(404, "Departamento não encontrado.")
+        payload = _sanitize_config_payload(payload)
+        if not payload:
+            raise HTTPException(400, "Informe ao menos um campo de configuração.")
+        if (_CONFIG_MASTER_ONLY_FIELDS & payload.keys()) and not is_master(user):
+            raise HTTPException(
+                403,
+                "Somente usuários MASTER podem solicitar alterações cadastrais do departamento.",
+            )
+    if body.acao == "encerrar_protocolo_critico" and "target_status" in payload:
+        if payload["target_status"] not in _ALLOWED_CLOSE_STATUS:
+            raise HTTPException(400, "target_status inválido (use Resolvido ou Cancelado).")
 
     approval, ws_event = create_approval_request(
         db,
         acao=body.acao,
-        payload=body.payload,
+        payload=payload,
         solicitante_user=user,
         solicitante_tipo=body.solicitante_tipo,
         trigger_source=body.trigger_source,
@@ -149,6 +193,8 @@ def aprovar(
         if not protocol:
             raise HTTPException(404, "Protocolo associado à aprovação não encontrado.")
         target_status = approval.payload.get("target_status") or "Resolvido"
+        if target_status not in _ALLOWED_CLOSE_STATUS:
+            raise HTTPException(400, "target_status inválido na solicitação.")
         result = apply_workflow_transition(
             db,
             protocol,
@@ -185,26 +231,30 @@ def aprovar(
 
     elif approval.acao == "notificacao_externa":
         protocol = db.get(Protocol, approval.protocol_id) if approval.protocol_id else None
-        destino = str(approval.payload.get("destino") or settings.ALERT_WEBHOOK_URL or "").strip()
-        canal = str(approval.payload.get("canal") or "webhook")
+        # Anti-SSRF: o servidor só chama o webhook configurado pelo administrador.
+        # O campo "destino" do payload é apenas informativo (ex.: e-mail do cliente).
+        destino_info = str(approval.payload.get("destino") or "").strip()[:200]
+        webhook_url = (settings.ALERT_WEBHOOK_URL or "").strip()
+        canal = str(approval.payload.get("canal") or "webhook")[:40]
         mensagem_ext = str(
             approval.payload.get("mensagem")
             or approval.motivo
             or f"Notificação externa do protocolo {approval.protocolo_numero}"
-        )
+        )[:2000]
         webhook_payload = {
             "tipo": "notificacao_externa",
             "aprovacao_id": approval.id,
             "protocolo": approval.protocolo_numero,
             "canal": canal,
-            "destino": destino,
+            "destino": destino_info,
             "mensagem": mensagem_ext,
             "aprovado_por": user["nome"],
             "timestamp": _utc_now_iso(),
         }
         webhook_ok = False
-        if destino.startswith(("http://", "https://")):
-            webhook_ok = dispatch_webhook(destino, webhook_payload, settings.ALERT_WEBHOOK_SECRET)
+        if webhook_url:
+            webhook_ok = dispatch_webhook(webhook_url, webhook_payload, settings.ALERT_WEBHOOK_SECRET)
+        destino = destino_info
 
         if protocol:
             record_history(
@@ -255,14 +305,19 @@ def aprovar(
         )
         if not departamento:
             raise HTTPException(404, "Departamento associado à configuração não encontrado.")
-        if "sla_horas" in approval.payload:
-            sla_val = approval.payload["sla_horas"]
-            if sla_val is not None and (not isinstance(sla_val, int) or not (1 <= sla_val <= 8760)):
-                raise HTTPException(400, "Valor de sla_horas inválido na solicitação.")
-            departamento.sla_horas = sla_val
+        if not ({"departamentos.update"} & set(user.get("permissoes") or [])):
+            raise HTTPException(403, "Aprovar alterações de configuração exige departamentos.update.")
+        config_payload = _sanitize_config_payload(approval.payload or {})
+        if (_CONFIG_MASTER_ONLY_FIELDS & config_payload.keys()) and not is_master(user):
+            raise HTTPException(
+                403,
+                "Somente usuários MASTER podem aprovar alterações cadastrais do departamento.",
+            )
+        if "sla_horas" in config_payload:
+            departamento.sla_horas = config_payload["sla_horas"]
         for campo in ("nome", "icone", "ramal", "email", "horario", "descricao", "ativo"):
-            if campo in approval.payload:
-                setattr(departamento, campo, approval.payload[campo])
+            if campo in config_payload:
+                setattr(departamento, campo, config_payload[campo])
         ws_events.append({
             "tipo": "configuracao_atualizada",
             "mensagem": (

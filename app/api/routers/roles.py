@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from ...core.rbac import PERMISSIONS, PERMISSION_CODES
+from ...core.rbac import MASTER_ONLY_PERMISSIONS, PERMISSIONS, PERMISSION_CODES, is_master
 from ...core.security import require_permission
 from ...db.database import get_db
 from ...db.documents import utcnow
@@ -49,6 +49,21 @@ def criar(
         raise HTTPException(400, f"Permissões inválidas: {', '.join(codigos_invalidos)}.")
     if len(set(body.permissoes)) != len(body.permissoes):
         raise HTTPException(400, "A lista de permissões não pode conter duplicatas.")
+    # Anti-escalonamento: quem não é MASTER não concede permissões exclusivas de MASTER
+    # nem permissões que ele próprio não possui.
+    if not is_master(user):
+        proibidas = sorted(set(body.permissoes) & MASTER_ONLY_PERMISSIONS)
+        if proibidas:
+            raise HTTPException(
+                403,
+                f"Somente MASTER pode conceder as permissões: {', '.join(proibidas)}.",
+            )
+        nao_possuidas = sorted(set(body.permissoes) - set(user.get("permissoes") or []))
+        if nao_possuidas:
+            raise HTTPException(
+                403,
+                f"Você não pode conceder permissões que não possui: {', '.join(nao_possuidas)}.",
+            )
 
     role = Role(
         chave=body.chave,
