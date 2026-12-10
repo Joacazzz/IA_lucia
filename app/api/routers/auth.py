@@ -12,9 +12,11 @@ from sqlalchemy.exc import IntegrityError
 from ...core.rbac import get_lowest_permission_role
 from ...core.security import (
     WS_TICKET_TTL_SECONDS,
+    consume_password_reset_token,
     create_token,
     get_current_user,
     hash_password,
+    issue_password_reset_token,
     issue_ws_ticket,
     resolve_user,
     require_permission,
@@ -22,16 +24,19 @@ from ...core.security import (
 )
 from ...db.database import get_db
 from ...db.documents import utcnow
-from ...db.models import LoginAttempt, Protocol, Role, User
+from ...db.models import LoginAttempt, PasswordResetToken, Protocol, Role, User
 from ...schemas import (
     CadastroIn,
     CadastroOut,
+    ForgotPasswordIn,
     LoginIn,
     PerfilUpdateIn,
+    ResetPasswordIn,
     TrocarSenhaIn,
     UsuarioOut,
     WSTicketOut,
 )
+from ...services.email_service import send_password_reset_email
 from ...services.realtime import manager
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -41,6 +46,12 @@ LOGIN_MAX_ATTEMPTS = 5
 # Limite por conta (independente do IP): mitiga força bruta distribuída / IP rotativo.
 LOGIN_MAX_ATTEMPTS_PER_ACCOUNT = 20
 CADASTRO_MAX_ATTEMPTS_PER_IP = 10
+FORGOT_PASSWORD_MAX_ATTEMPTS_PER_IP = 10
+FORGOT_PASSWORD_MAX_ATTEMPTS_PER_EMAIL = 5
+RESET_PASSWORD_MAX_ATTEMPTS_PER_IP = 10
+FORGOT_PASSWORD_GENERIC_MESSAGE = (
+    "Se o e-mail estiver cadastrado e ativo, você receberá as instruções para redefinir sua senha."
+)
 # Hash fictício para igualar o tempo de resposta quando o e-mail não existe
 # (evita enumeração de usuários por timing attack).
 _DUMMY_PASSWORD_HASH = hash_password("lucia-dummy-password-timing-guard")
@@ -255,3 +266,100 @@ def trocar_senha(
     db.commit()
     background.add_task(manager.disconnect_user, account.id)
     return {"mensagem": "Senha alterada."}
+
+
+@router.post("/forgot-password")
+def forgot_password(
+    body: ForgotPasswordIn,
+    request: Request,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+):
+    client_ip = request.client.host if request.client else "unknown"
+    ip_attempts = _record_login_attempt("__forgot_password__", client_ip, db)
+    email_attempts = _record_login_attempt(f"__forgot_password__:{body.email}", "*", db)
+    if (
+        ip_attempts > FORGOT_PASSWORD_MAX_ATTEMPTS_PER_IP
+        or email_attempts > FORGOT_PASSWORD_MAX_ATTEMPTS_PER_EMAIL
+    ):
+        log.warning("Recuperação de senha bloqueada por rate-limit: ip=%s", client_ip)
+        now = dt.datetime.now(dt.timezone.utc)
+        _, window_end = _login_bucket("__forgot_password__", client_ip, now)
+        retry_after = max(1, math.ceil((window_end - now.replace(tzinfo=None)).total_seconds()))
+        raise HTTPException(
+            429,
+            "Muitas solicitações de recuperação de senha. Tente novamente em alguns minutos.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    user = db.scalar(
+        select(User).where(
+            User.email == body.email,
+            User.ativo.is_(True),
+            User.pendente_aprovacao.is_(False),
+        )
+    )
+    if user:
+        raw_token, expires_minutes = issue_password_reset_token(user, db)
+        background.add_task(
+            send_password_reset_email,
+            to_email=user.email,
+            nome=user.nome,
+            token=raw_token,
+            expires_minutes=expires_minutes,
+        )
+    return {"mensagem": FORGOT_PASSWORD_GENERIC_MESSAGE}
+
+
+@router.post("/reset-password")
+def reset_password(
+    body: ResetPasswordIn,
+    request: Request,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+):
+    client_ip = request.client.host if request.client else "unknown"
+    reset_attempts = _record_login_attempt("__reset_password__", client_ip, db)
+    if reset_attempts > RESET_PASSWORD_MAX_ATTEMPTS_PER_IP:
+        log.warning("Redefinição de senha bloqueada por rate-limit: ip=%s", client_ip)
+        now = dt.datetime.now(dt.timezone.utc)
+        _, window_end = _login_bucket("__reset_password__", client_ip, now)
+        retry_after = max(1, math.ceil((window_end - now.replace(tzinfo=None)).total_seconds()))
+        raise HTTPException(
+            429,
+            "Muitas tentativas de redefinição de senha. Tente novamente em alguns minutos.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    user_id = consume_password_reset_token(body.token, db)
+    if user_id is None:
+        db.rollback()
+        raise HTTPException(400, "Token de recuperação inválido ou expirado.")
+
+    account = db.scalar(
+        select(User).where(
+            User.id == user_id,
+            User.ativo.is_(True),
+            User.pendente_aprovacao.is_(False),
+        )
+    )
+    if not account:
+        db.rollback()
+        raise HTTPException(400, "Token de recuperação inválido ou expirado.")
+
+    now = utcnow()
+    account.senha_hash = hash_password(body.senha_nova)
+    account.auth_version += 1
+    db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == account.id,
+            PasswordResetToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
+    db.commit()
+    _clear_login_attempts(account.email, client_ip, db)
+    _clear_login_attempts(account.email, "*", db)
+    background.add_task(manager.disconnect_user, account.id)
+    return {"mensagem": "Senha redefinida com sucesso. Faça login com sua nova senha."}

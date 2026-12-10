@@ -211,8 +211,11 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
             "SELECT COUNT(*) FROM notificacoes"
         ).scalar_one() == 0
         assert connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM password_reset_tokens"
+        ).scalar_one() == 0
+        assert connection.exec_driver_sql(
             "SELECT prioridade FROM protocolos WHERE id = 42"
         ).scalar_one() == "normal"
         assert connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalar_one() == "0016_notifications_and_templates"
+        ).scalar_one() == "0017_password_reset_tokens"

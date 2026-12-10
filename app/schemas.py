@@ -162,6 +162,25 @@ class TrocarSenhaIn(BaseModel):
     senha_nova: str = Field(min_length=8, max_length=72)
 
 
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value):
+        return _normalize_email(value)
+
+
+class ResetPasswordIn(BaseModel):
+    token: str = Field(min_length=16, max_length=256)
+    senha_nova: str = Field(min_length=8, max_length=72)
+
+    @field_validator("token", mode="before")
+    @classmethod
+    def strip_token(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
 class UsuarioOut(ORM):
     id: int
     nome: str

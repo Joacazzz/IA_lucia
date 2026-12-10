@@ -48,3 +48,54 @@ def test_common_postgres_url_is_normalized_for_psycopg():
         SECRET_KEY="test-secret",
     )
     assert settings.DATABASE_URL == "postgresql+psycopg://u:p@localhost/db"
+
+
+def test_smtp_settings_validation_and_configured_flag(monkeypatch):
+    from app.core.config import Settings
+
+    for key in (
+        "SMTP_HOST",
+        "SMTP_PORT",
+        "SMTP_USER",
+        "SMTP_PASSWORD",
+        "SMTP_FROM_EMAIL",
+        "SMTP_USE_TLS",
+        "SMTP_USE_SSL",
+        "PASSWORD_RESET_TOKEN_MINUTES",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    default_settings = Settings(
+        _env_file=None,
+        DATABASE_URL="sqlite://",
+        SECRET_KEY="test-secret",
+    )
+    assert default_settings.smtp_configured is False
+    assert default_settings.PASSWORD_RESET_TOKEN_MINUTES == 30
+
+    configured = Settings(
+        _env_file=None,
+        DATABASE_URL="sqlite://",
+        SECRET_KEY="test-secret",
+        SMTP_HOST="smtp.example.com",
+        SMTP_USER="no-reply@example.com",
+    )
+    assert configured.smtp_configured is True
+    assert configured.smtp_from_address == "no-reply@example.com"
+
+    with pytest.raises(ValueError, match="SMTP_USE_TLS e SMTP_USE_SSL"):
+        Settings(
+            _env_file=None,
+            DATABASE_URL="sqlite://",
+            SECRET_KEY="test-secret",
+            SMTP_USE_TLS=True,
+            SMTP_USE_SSL=True,
+        )
+
+    with pytest.raises(ValueError, match="PASSWORD_RESET_TOKEN_MINUTES"):
+        Settings(
+            _env_file=None,
+            DATABASE_URL="sqlite://",
+            SECRET_KEY="test-secret",
+            PASSWORD_RESET_TOKEN_MINUTES=0,
+        )

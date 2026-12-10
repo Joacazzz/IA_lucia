@@ -44,6 +44,19 @@ class Settings(BaseSettings):
     WS_MAX_MESSAGE_BYTES: int = 16_384
     WS_MAX_MESSAGES_PER_MINUTE: int = 120
 
+    # E-mail transacional (SMTP) e recuperação de senha.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    SMTP_FROM_NAME: str = "Sistema Lucía"
+    SMTP_USE_TLS: bool = True
+    SMTP_USE_SSL: bool = False
+    SMTP_TIMEOUT_SECONDS: int = 10
+    FRONTEND_URL: str = "http://localhost:5173"
+    PASSWORD_RESET_TOKEN_MINUTES: int = 30
+
     @model_validator(mode="after")
     def _validar(self):
         if self.DATABASE_URL.startswith("postgres://"):
@@ -61,6 +74,14 @@ class Settings(BaseSettings):
                     "SECRET_KEY não definida. Gere uma com: "
                     "python -c \"import secrets; print(secrets.token_urlsafe(48))\""
                 )
+        if self.SMTP_USE_TLS and self.SMTP_USE_SSL:
+            raise ValueError("SMTP_USE_TLS e SMTP_USE_SSL não podem ficar ativos simultaneamente.")
+        if self.PASSWORD_RESET_TOKEN_MINUTES < 1:
+            raise ValueError("PASSWORD_RESET_TOKEN_MINUTES deve ser maior ou igual a 1.")
+        if self.SMTP_PORT < 1 or self.SMTP_PORT > 65535:
+            raise ValueError("SMTP_PORT deve estar entre 1 e 65535.")
+        if self.SMTP_TIMEOUT_SECONDS < 1:
+            raise ValueError("SMTP_TIMEOUT_SECONDS deve ser maior ou igual a 1.")
         return self
 
     @property
@@ -72,6 +93,14 @@ class Settings(BaseSettings):
     @property
     def origins(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def smtp_from_address(self) -> str:
+        return (self.SMTP_FROM_EMAIL or self.SMTP_USER).strip()
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.SMTP_HOST.strip() and self.smtp_from_address)
 
 
 @lru_cache

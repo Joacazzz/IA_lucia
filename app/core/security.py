@@ -7,17 +7,19 @@ import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from passlib.context import CryptContext
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from .config import settings
 from ..db.database import get_db
-from ..db.models import Department, Role, User, WSTicket
+from ..db.documents import utcnow
+from ..db.models import Department, PasswordResetToken, Role, User, WSTicket
 
 ALGORITHM = "HS256"
 
 _pwd = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__rounds=12)
 _bearer = HTTPBearer(auto_error=False)
 WS_TICKET_TTL_SECONDS = 60
+PASSWORD_RESET_TOKEN_BYTES = 32
 
 
 def hash_password(plain: str) -> str:
@@ -82,6 +84,61 @@ def consume_ws_ticket(ticket: str, db) -> Optional[dict]:
     ).first()
     db.commit()
     return {"email": ticket_data.email, "expires_at": ticket_data.expires_at} if ticket_data else None
+
+
+def password_reset_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def issue_password_reset_token(
+    user: User,
+    db,
+    *,
+    ttl_minutes: Optional[int] = None,
+) -> tuple[str, int]:
+    minutes = settings.PASSWORD_RESET_TOKEN_MINUTES if ttl_minutes is None else ttl_minutes
+    now = utcnow()
+    expires_at = now + dt.timedelta(minutes=minutes)
+    db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
+    raw_token = secrets.token_urlsafe(PASSWORD_RESET_TOKEN_BYTES)
+    db.add(
+        PasswordResetToken(
+            user_id=user.id,
+            token_hash=password_reset_digest(raw_token),
+            expires_at=expires_at,
+            used_at=None,
+            created_at=now,
+        )
+    )
+    db.commit()
+    return raw_token, minutes
+
+
+def consume_password_reset_token(
+    token: str,
+    db,
+    *,
+    now: Optional[dt.datetime] = None,
+) -> Optional[int]:
+    """Marca o token como usado atomicamente e retorna o user_id sem efetuar commit."""
+    current = now or utcnow()
+    return db.scalar(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.token_hash == password_reset_digest(token),
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > current,
+        )
+        .values(used_at=current)
+        .returning(PasswordResetToken.user_id)
+    )
 
 
 def _unauthorized() -> HTTPException:
