@@ -29,7 +29,7 @@ def test_get_lowest_permission_role_seleciona_menor_permissao():
     assert get_lowest_permission_role([admin, atendente, gestor_usuarios]).chave == "atendente"
 
 
-def test_cadastro_cria_usuario_e_herda_role_com_menor_permissao(client):
+def test_cadastro_cria_usuario_pendente_e_exige_aprovacao_com_setor(client, auth):
     with database.SessionLocal() as db:
         expected_role = get_lowest_permission_role(
             list(db.scalars(select(Role).where(Role.ativo.is_(True))))
@@ -51,8 +51,9 @@ def test_cadastro_cria_usuario_e_herda_role_com_menor_permissao(client):
     )
     assert response.status_code == 201, response.text
     payload = response.json()
-    assert payload["token_type"] == "bearer"
-    assert payload["access_token"]
+    assert payload["pendente_aprovacao"] is True
+    assert "access_token" not in payload
+    assert payload["mensagem"]
 
     user = payload["user"]
     assert user["nome"] == "Maria Silva"
@@ -62,20 +63,64 @@ def test_cadastro_cria_usuario_e_herda_role_com_menor_permissao(client):
     assert user["cpf"] == "52998224725"
     assert user["papel"] == expected_role.chave
     assert user["departamento_chave"] is None
-    assert user["ativo"] is True
+    assert user["ativo"] is False
+    assert user["pendente_aprovacao"] is True
 
-    me = client.get(
-        "/auth/me",
-        headers={"Authorization": f"Bearer {payload['access_token']}"},
+    # Senha errada continua retornando 401 (sem enumerar conta pendente)
+    bad_login = client.post(
+        "/auth/login",
+        json={"email": "maria.silva@example.com", "password": "senha-errada-qualquer"},
     )
-    assert me.status_code == 200
-    assert me.json()["cpf"] == "52998224725"
+    assert bad_login.status_code == 401
 
+    # Senha correta enquanto pendente retorna 403 explicando aguardo de aprovação
+    pending_login = client.post(
+        "/auth/login",
+        json={"email": "maria.silva@example.com", "password": "senha-segura-123"},
+    )
+    assert pending_login.status_code == 403
+    assert "aprovação" in pending_login.json()["detail"].lower()
+
+    # Ativar via PATCH sem definir setor deve ser bloqueado (400)
+    patch_no_dept = client.patch(
+        f"/usuarios/{user['id']}",
+        headers=auth,
+        json={"ativo": True},
+    )
+    assert patch_no_dept.status_code == 400
+
+    # Aprovar com setor inexistente deve falhar (400)
+    approve_bad_dept = client.post(
+        f"/usuarios/{user['id']}/aprovar",
+        headers=auth,
+        json={"departamento_chave": "setor-inexistente"},
+    )
+    assert approve_bad_dept.status_code == 400
+
+    # Aprovar definindo o setor libera a conta
+    approved = client.post(
+        f"/usuarios/{user['id']}/aprovar",
+        headers=auth,
+        json={"departamento_chave": "rh", "papel": "operator"},
+    )
+    assert approved.status_code == 200, approved.text
+    approved_user = approved.json()
+    assert approved_user["ativo"] is True
+    assert approved_user["pendente_aprovacao"] is False
+    assert approved_user["departamento_chave"] == "rh"
+    assert approved_user["papel"] == "operator"
+
+    # Agora o login e /auth/me funcionam normalmente
     login = client.post(
         "/auth/login",
         json={"email": "maria.silva@example.com", "password": "senha-segura-123"},
     )
-    assert login.status_code == 200
+    assert login.status_code == 200, login.text
+    token = login.json()["access_token"]
+    me = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200
+    assert me.json()["cpf"] == "52998224725"
+    assert me.json()["departamento_chave"] == "rh"
 
 
 def test_cadastro_rejeita_duplicados_e_dados_invalidos(client):
@@ -164,6 +209,8 @@ def test_cadastro_acompanha_nova_role_com_menor_permissao(client):
         user = response.json()["user"]
         assert user["papel"] == "visitante-minimo"
         assert user["permissoes"] == []
+        assert user["ativo"] is False
+        assert user["pendente_aprovacao"] is True
     finally:
         with database.SessionLocal.begin() as db:
             created_role = db.scalar(
@@ -171,6 +218,66 @@ def test_cadastro_acompanha_nova_role_com_menor_permissao(client):
             )
             if created_role:
                 created_role.ativo = False
+
+
+def test_admin_aprova_pendente_respeitando_teto_de_promocao(client, auth):
+    # Cria uma conta ADMIN
+    admin_res = client.post(
+        "/usuarios",
+        headers=auth,
+        json={
+            "nome": "Admin Aprovador",
+            "email": "admin.aprovador@example.com",
+            "senha": "senha-segura-123",
+            "papel": "admin",
+            "departamento_chave": "ti",
+        },
+    )
+    assert admin_res.status_code == 201, admin_res.text
+    admin_tok = client.post(
+        "/auth/login",
+        json={"email": "admin.aprovador@example.com", "password": "senha-segura-123"},
+    ).json()["access_token"]
+    h_admin = {"Authorization": f"Bearer {admin_tok}"}
+
+    # Novo auto-cadastro pendente
+    signup = client.post(
+        "/auth/cadastro",
+        json={
+            "nome": "Pedro",
+            "sobrenome": "Alves",
+            "email": "pedro.alves@example.com",
+            "telefone": "(11) 97777-6666",
+            "cpf": "390.533.447-05",
+            "senha": "senha-segura-123",
+        },
+    )
+    assert signup.status_code == 201, signup.text
+    pending_id = signup.json()["user"]["id"]
+
+    # ADMIN não pode aprovar promovendo para ADMIN ou MASTER (403)
+    assert client.post(
+        f"/usuarios/{pending_id}/aprovar",
+        headers=h_admin,
+        json={"departamento_chave": "ti", "papel": "admin"},
+    ).status_code == 403
+    assert client.post(
+        f"/usuarios/{pending_id}/aprovar",
+        headers=h_admin,
+        json={"departamento_chave": "ti", "papel": "master"},
+    ).status_code == 403
+
+    # ADMIN pode aprovar como OPERATOR definindo o setor
+    ok = client.post(
+        f"/usuarios/{pending_id}/aprovar",
+        headers=h_admin,
+        json={"departamento_chave": "ti", "papel": "operator"},
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["ativo"] is True
+    assert ok.json()["pendente_aprovacao"] is False
+    assert ok.json()["departamento_chave"] == "ti"
+    assert ok.json()["papel"] == "operator"
 
 
 def test_editar_perfil_foto_status_e_setor(client, auth):

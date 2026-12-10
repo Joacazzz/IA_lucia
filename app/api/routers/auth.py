@@ -23,7 +23,15 @@ from ...core.security import (
 from ...db.database import get_db
 from ...db.documents import utcnow
 from ...db.models import LoginAttempt, Protocol, Role, User
-from ...schemas import CadastroIn, LoginIn, PerfilUpdateIn, TrocarSenhaIn, UsuarioOut, WSTicketOut
+from ...schemas import (
+    CadastroIn,
+    CadastroOut,
+    LoginIn,
+    PerfilUpdateIn,
+    TrocarSenhaIn,
+    UsuarioOut,
+    WSTicketOut,
+)
 from ...services.realtime import manager
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -32,6 +40,7 @@ LOGIN_WINDOW_SECONDS = 15 * 60
 LOGIN_MAX_ATTEMPTS = 5
 # Limite por conta (independente do IP): mitiga força bruta distribuída / IP rotativo.
 LOGIN_MAX_ATTEMPTS_PER_ACCOUNT = 20
+CADASTRO_MAX_ATTEMPTS_PER_IP = 10
 # Hash fictício para igualar o tempo de resposta quando o e-mail não existe
 # (evita enumeração de usuários por timing attack).
 _DUMMY_PASSWORD_HASH = hash_password("lucia-dummy-password-timing-guard")
@@ -87,12 +96,20 @@ def login(body: LoginIn, request: Request, db=Depends(get_db)):
             headers={"Retry-After": str(retry_after)},
         )
 
-    user = db.scalar(select(User).where(User.email == body.email, User.ativo.is_(True)))
+    user = db.scalar(select(User).where(User.email == body.email))
     password_ok = verify_password(
         body.password, user.senha_hash if user else _DUMMY_PASSWORD_HASH
     )
     if not user or not password_ok:
         log.warning("Falha de login: ip=%s tentativa=%s", client_ip, attempts)
+        raise HTTPException(401, "E-mail ou senha incorretos.")
+    if user.pendente_aprovacao:
+        raise HTTPException(
+            403,
+            "Sua conta está aguardando aprovação de um administrador e definição de setor.",
+        )
+    if not user.ativo:
+        log.warning("Login em conta inativa: ip=%s", client_ip)
         raise HTTPException(401, "E-mail ou senha incorretos.")
     _clear_login_attempts(body.email, client_ip, db)
     _clear_login_attempts(body.email, "*", db)
@@ -109,8 +126,22 @@ def login(body: LoginIn, request: Request, db=Depends(get_db)):
     }
 
 
-@router.post("/cadastro", status_code=201)
-def cadastro(body: CadastroIn, db=Depends(get_db)):
+@router.post("/cadastro", status_code=201, response_model=CadastroOut)
+def cadastro(
+    body: CadastroIn,
+    request: Request,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+):
+    client_ip = request.client.host if request.client else "unknown"
+    signup_attempts = _record_login_attempt("__cadastro__", client_ip, db)
+    if signup_attempts > CADASTRO_MAX_ATTEMPTS_PER_IP:
+        log.warning("Cadastro bloqueado por rate-limit: ip=%s tentativas=%s", client_ip, signup_attempts)
+        raise HTTPException(
+            429,
+            "Muitas solicitações de cadastro. Tente novamente em alguns minutos.",
+        )
+
     roles = list(db.scalars(select(Role).where(Role.ativo.is_(True))))
     lowest_role = get_lowest_permission_role(roles)
     if not lowest_role:
@@ -131,7 +162,8 @@ def cadastro(body: CadastroIn, db=Depends(get_db)):
         senha_hash=hash_password(body.senha),
         papel=lowest_role.chave,
         departamento_chave=None,
-        ativo=True,
+        ativo=False,
+        pendente_aprovacao=True,
         criado_em=utcnow(),
     )
     db.add(user)
@@ -142,14 +174,16 @@ def cadastro(body: CadastroIn, db=Depends(get_db)):
         raise HTTPException(409, "E-mail ou CPF já cadastrado.") from exc
 
     resolved = resolve_user(user, db)
+    background.add_task(manager.broadcast, {
+        "tipo": "novo_cadastro_pendente",
+        "mensagem": f"Novo cadastro pendente de aprovação: {resolved['nome']} ({resolved['email']}).",
+        "usuario_id": resolved["id"],
+        "tenant_key": resolved.get("tenant_key") or "default",
+        "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+    })
     return {
-        "access_token": create_token(
-            resolved["email"],
-            resolved["papel"],
-            resolved["auth_version"],
-            resolved.get("tenant_key") or "default",
-        ),
-        "token_type": "bearer",
+        "pendente_aprovacao": True,
+        "mensagem": "Cadastro enviado! Aguarde um administrador aprovar sua conta e definir seu setor.",
         "user": UsuarioOut.model_validate(resolved),
     }
 

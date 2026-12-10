@@ -174,7 +174,14 @@ class UsuarioOut(ORM):
     departamento_nome: Optional[str] = None
     departamento_icone: Optional[str] = None
     ativo: bool
+    pendente_aprovacao: bool = False
     permissoes: list[str] = Field(default_factory=list)
+
+
+class CadastroOut(BaseModel):
+    pendente_aprovacao: bool = True
+    mensagem: str
+    user: UsuarioOut
 
 
 class UsuarioPublicoOut(ORM):
@@ -286,6 +293,16 @@ class UsuarioUpdate(BaseModel):
 
 class UsuarioResetSenhaIn(BaseModel):
     senha_nova: str = Field(min_length=8, max_length=72)
+
+
+class UsuarioAprovarIn(BaseModel):
+    departamento_chave: str = Field(min_length=1, max_length=40)
+    papel: Optional[str] = Field(default=None, min_length=2, max_length=40)
+
+    @field_validator("departamento_chave", "papel", mode="before")
+    @classmethod
+    def strip_approval_fields(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class PermissionOut(BaseModel):

@@ -20,11 +20,13 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
   const [cadastro, setCadastro] = useState(EMPTY_REGISTER);
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState("");
+  const [aviso, setAviso] = useState("");
 
   function switchMode(nextMode) {
     if (nextMode === mode) return;
     setMode(nextMode);
     setErro("");
+    setAviso("");
   }
 
   function setCadastroField(field, formatter) {
@@ -39,6 +41,7 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
     e.preventDefault();
     setLoading(true);
     setErro("");
+    setAviso("");
     try {
       const data = await api.login(email.trim(), senha);
       onLogin(data.access_token, data.user);
@@ -80,16 +83,29 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
     }
 
     setLoading(true);
+    setAviso("");
     try {
+      const emailNorm = cadastro.email.trim();
       const data = await api.register({
         nome,
         sobrenome,
-        email: cadastro.email.trim(),
+        email: emailNorm,
         telefone: telefoneDigits,
         cpf: cpfDigits,
         senha: cadastro.senha,
       });
-      onLogin(data.access_token, data.user);
+      if (data?.access_token && data?.user) {
+        onLogin(data.access_token, data.user);
+        return;
+      }
+      setCadastro(EMPTY_REGISTER);
+      setEmail(emailNorm);
+      setSenha("");
+      setMode("login");
+      setAviso(
+        data?.mensagem
+        || "Cadastro enviado! Aguarde um administrador aprovar sua conta e definir seu setor.",
+      );
     } catch (err) {
       setErro(err.message);
     } finally {
@@ -139,6 +155,7 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
         </div>
 
         {erro && <div className="login-err" role="alert">{erro}</div>}
+        {aviso && <div className="login-ok" role="status">{aviso}</div>}
 
         {!isRegister ? (
           <>
@@ -298,7 +315,7 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
             </div>
 
             <div className="form-hint" style={{ marginBottom: 14 }}>
-              Contas criadas pelo cadastro recebem automaticamente o nível de acesso inicial.
+              Seu cadastro ficará pendente até que um administrador aprove sua conta e defina o seu setor.
             </div>
 
             <button
@@ -307,7 +324,7 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
               disabled={loading}
               style={{ width: "100%", justifyContent: "center" }}
             >
-              {loading ? "Cadastrando…" : "Criar conta"}
+              {loading ? "Enviando…" : "Solicitar cadastro"}
             </button>
             <div className="auth-switch">
               Já possui uma conta?{" "}

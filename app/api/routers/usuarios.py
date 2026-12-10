@@ -4,7 +4,7 @@ from sqlalchemy import select
 from ...core.security import require_any_permission, resolve_user
 from ...db.database import get_db
 from ...db.models import User
-from ...schemas import UsuarioIn, UsuarioOut, UsuarioResetSenhaIn, UsuarioUpdate
+from ...schemas import UsuarioAprovarIn, UsuarioIn, UsuarioOut, UsuarioResetSenhaIn, UsuarioUpdate
 from ...services.realtime import manager
 from ...services.user_service import UserService
 
@@ -59,6 +59,24 @@ def atualizar(
     if auth_changed:
         background.add_task(manager.disconnect_user, user_id)
     return resolved
+
+
+@router.post("/{user_id}/aprovar", response_model=UsuarioOut)
+def aprovar(
+    user_id: int,
+    body: UsuarioAprovarIn,
+    db=Depends(get_db),
+    current_user: dict = Depends(
+        require_any_permission("usuarios.update", "users:manage_ops", "users:manage_all")
+    ),
+):
+    return UserService.approve_user(
+        db,
+        current_user,
+        user_id,
+        departamento_chave=body.departamento_chave,
+        papel=body.papel,
+    )
 
 
 @router.post("/{user_id}/reset-senha")

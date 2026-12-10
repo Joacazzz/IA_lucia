@@ -42,6 +42,9 @@ class User(Base):
     )
     departamento_chave: Mapped[str | None] = mapped_column(String(40), nullable=True)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    pendente_aprovacao: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False, index=True
+    )
     auth_version: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0", nullable=False
     )

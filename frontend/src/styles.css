@@ -50,6 +50,7 @@ body { font-family:'DM Sans',sans-serif; background:var(--bg); color:var(--t); m
 .auth-link  { border:0; background:transparent; color:var(--acc); font:600 12.5px 'DM Sans',sans-serif; cursor:pointer; padding:0; }
 .auth-link:hover { text-decoration:underline; }
 .login-err  { background:var(--red-g); border:1px solid rgba(240,96,96,0.25); border-radius:var(--r); padding:10px 14px; font-size:13px; color:var(--red); margin-bottom:16px; }
+.login-ok   { background:var(--grn-g); border:1px solid rgba(22,163,74,0.28); border-radius:var(--r); padding:10px 14px; font-size:13px; color:var(--grn); margin-bottom:16px; }
 .login-hint { margin-top:20px; padding:12px; background:var(--bg3); border-radius:var(--r); font-size:12px; color:var(--t3); text-align:center; }
 .login-hint code { color:var(--acc); font-family:'DM Mono',monospace; }
 

@@ -168,6 +168,17 @@ class UserService:
         if fields.get("ativo") is False and user.id == actor["id"]:
             raise HTTPException(400, "Não é possível desativar a própria conta.")
 
+        effective_dept = (
+            fields["departamento_chave"]
+            if "departamento_chave" in fields
+            else user.departamento_chave
+        )
+        if user.pendente_aprovacao and fields.get("ativo") is True and not effective_dept:
+            raise HTTPException(
+                400,
+                "Defina um setor antes de aprovar uma conta pendente.",
+            )
+
         if "email" in fields and db.scalar(
             select(User.id).where(User.email == fields["email"], User.id != user_id)
         ):
@@ -201,6 +212,8 @@ class UserService:
         old_department = user.departamento_chave
         for field, value in changed.items():
             setattr(user, field, value)
+        if user.pendente_aprovacao and user.ativo:
+            user.pendente_aprovacao = False
         if auth_changed:
             user.auth_version += 1
 
@@ -249,6 +262,50 @@ class UserService:
             raise HTTPException(400, "E-mail ou CPF já cadastrado.") from exc
 
         return resolve_user(user, db), auth_changed
+
+    @classmethod
+    def approve_user(
+        cls,
+        db,
+        actor: dict,
+        user_id: int,
+        *,
+        departamento_chave: str,
+        papel: str | None = None,
+    ) -> dict:
+        """Aprova um cadastro pendente, definindo obrigatoriamente o setor (e opcionalmente a role)."""
+        user = cls._get_target_in_tenant(db, actor, user_id)
+        if not user.pendente_aprovacao and user.ativo:
+            raise HTTPException(409, "Esta conta já está aprovada e ativa.")
+
+        dept_key = (departamento_chave or "").strip()
+        if not dept_key or not db.scalar(
+            select(Department.id).where(
+                Department.chave == dept_key,
+                Department.ativo.is_(True),
+            )
+        ):
+            raise HTTPException(400, "Selecione um setor válido e ativo para aprovar o cadastro.")
+
+        target_role = (papel or "").strip() or user.papel
+        cls._enforce_admin_ceiling(
+            db,
+            actor,
+            target_role=target_role,
+            existing_target=user,
+        )
+        if not db.scalar(
+            select(Role.id).where(Role.chave == target_role, Role.ativo.is_(True))
+        ):
+            raise HTTPException(400, "Role inválida ou inativa.")
+
+        user.departamento_chave = dept_key
+        user.papel = target_role
+        user.ativo = True
+        user.pendente_aprovacao = False
+        user.auth_version += 1
+        db.commit()
+        return resolve_user(user, db)
 
     @classmethod
     def reset_password(cls, db, actor: dict, user_id: int, senha_nova: str) -> User:

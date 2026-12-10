@@ -52,6 +52,9 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
   const [fRole, setFRole] = useState("");
   const [fDepto, setFDepto] = useState("");
   const [confirmingDeactivation, setConfirmingDeactivation] = useState(null);
+  const [approving, setApproving] = useState(null);
+  const [approveForm, setApproveForm] = useState({ departamento_chave: "", papel: "user" });
+  const [rejecting, setRejecting] = useState(null);
   const editPhotoRef = useRef(null);
 
   const isMaster = user?.papel === "master" && user?.permissoes?.includes("users:manage_all");
@@ -189,6 +192,53 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
     }
   }
 
+  function startApproving(account) {
+    const defaultRole = assignableRoles.some((r) => r.chave === account.papel)
+      ? account.papel
+      : (assignableRoles[0]?.chave || "user");
+    setApproving(account);
+    setApproveForm({
+      departamento_chave: account.departamento_chave || "",
+      papel: defaultRole,
+    });
+  }
+
+  async function confirmApprove(event) {
+    event.preventDefault();
+    if (!approveForm.departamento_chave) {
+      toast("Selecione um setor para aprovar o cadastro.", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const updated = await api.post(`/usuarios/${approving.id}/aprovar`, {
+        departamento_chave: approveForm.departamento_chave,
+        papel: approveForm.papel || undefined,
+      });
+      setUsuarios((current) => current.map((item) => item.id === updated.id ? updated : item));
+      setApproving(null);
+      toast(`Cadastro de ${updated.nome} aprovado.`);
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function confirmReject(account) {
+    setSaving(true);
+    try {
+      await api.del(`/usuarios/${account.id}`);
+      setUsuarios((current) => current.filter((item) => item.id !== account.id));
+      setRejecting(null);
+      toast(`Solicitação de ${account.nome} rejeitada e removida.`);
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function resetPassword(event) {
     event.preventDefault();
     setSaving(true);
@@ -207,10 +257,11 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
   }
 
   const stats = useMemo(() => {
+    const pendentes = usuarios.filter((a) => a.pendente_aprovacao).length;
     const ativos = usuarios.filter((a) => a.ativo).length;
-    const inativos = usuarios.length - ativos;
+    const inativos = usuarios.filter((a) => !a.ativo && !a.pendente_aprovacao).length;
     const semSetor = usuarios.filter((a) => a.ativo && !a.departamento_chave).length;
-    return { total: usuarios.length, ativos, inativos, semSetor };
+    return { total: usuarios.length, pendentes, ativos, inativos, semSetor };
   }, [usuarios]);
 
   const usuariosFiltrados = useMemo(() => {
@@ -218,8 +269,9 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
     const queryDigits = onlyDigits(busca);
     return usuarios
       .filter((account) => {
+        if (fAtivo === "pendentes" && !account.pendente_aprovacao) return false;
         if (fAtivo === "ativos" && !account.ativo) return false;
-        if (fAtivo === "inativos" && account.ativo) return false;
+        if (fAtivo === "inativos" && (account.ativo || account.pendente_aprovacao)) return false;
         if (fRole && account.papel !== fRole) return false;
         if (fDepto === "__none__" && account.departamento_chave) return false;
         if (fDepto && fDepto !== "__none__" && account.departamento_chave !== fDepto) return false;
@@ -239,6 +291,7 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
         return matchesText || matchesDigits;
       })
       .sort((a, b) => {
+        if (a.pendente_aprovacao !== b.pendente_aprovacao) return a.pendente_aprovacao ? -1 : 1;
         if (a.ativo !== b.ativo) return a.ativo ? -1 : 1;
         const ra = ROLE_ORDER[a.papel] ?? 99;
         const rb = ROLE_ORDER[b.papel] ?? 99;
@@ -272,11 +325,18 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
           <div className="stat-val" style={{ color: "var(--t2)" }}>{stats.inativos}</div>
           <div className="stat-sub">contas desativadas</div>
         </div>
-        <div className="stat-card">
+        <div
+          className="stat-card"
+          role="button"
+          tabIndex={0}
+          style={{ cursor: "pointer" }}
+          onClick={() => setFAtivo("pendentes")}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setFAtivo("pendentes"); }}
+        >
           <div className="stat-acc" style={{ background: "var(--amb)" }} />
-          <div className="stat-lbl">Sem setor</div>
-          <div className="stat-val" style={{ color: "var(--amb)" }}>{stats.semSetor}</div>
-          <div className="stat-sub">ativos aguardando alocação</div>
+          <div className="stat-lbl">Pendentes</div>
+          <div className="stat-val" style={{ color: "var(--amb)" }}>{stats.pendentes}</div>
+          <div className="stat-sub">aguardando aprovação e setor</div>
         </div>
       </div>
 
@@ -305,6 +365,7 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
             <div className="segmented-pills" role="group" aria-label="Filtrar por situação da conta">
               {[
                 { key: "ativos", label: `Ativos (${stats.ativos})` },
+                { key: "pendentes", label: `Pendentes (${stats.pendentes})` },
                 { key: "inativos", label: `Inativos (${stats.inativos})` },
                 { key: "todos", label: `Todos (${stats.total})` },
               ].map((opt) => (
@@ -432,44 +493,76 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
                     </td>
                     <td>
                       <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-                        <PresenceBadge status={account.status_presenca} />
-                        <span
-                          className="cell-sub"
-                          style={{ color: account.ativo ? "var(--grn)" : "var(--red)", marginTop: 0 }}
-                        >
-                          {account.ativo ? "Conta ativa" : "Conta inativa"}
-                        </span>
+                        {account.pendente_aprovacao ? (
+                          <span className="badge b-amb">
+                            <span className="bd" />
+                            Pendente de aprovação
+                          </span>
+                        ) : (
+                          <>
+                            <PresenceBadge status={account.status_presenca} />
+                            <span
+                              className="cell-sub"
+                              style={{ color: account.ativo ? "var(--grn)" : "var(--red)", marginTop: 0 }}
+                            >
+                              {account.ativo ? "Conta ativa" : "Conta inativa"}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </td>
                     <td>
                       {canUpdate && touchable ? (
                         <div className="row-actions">
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => startEditing(account)}
-                          >
-                            Editar
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => {
-                              setResetting(account);
-                              setNewPassword("");
-                            }}
-                          >
-                            Senha
-                          </button>
-                          {account.id !== user?.id && (
-                            <button
-                              type="button"
-                              className={account.ativo ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"}
-                              onClick={() => toggleActive(account)}
-                              disabled={saving}
-                            >
-                              {account.ativo ? "Desativar" : "Reativar"}
-                            </button>
+                          {account.pendente_aprovacao ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => startApproving(account)}
+                                disabled={saving}
+                              >
+                                Aprovar
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                onClick={() => setRejecting(account)}
+                                disabled={saving}
+                              >
+                                Rejeitar
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => startEditing(account)}
+                              >
+                                Editar
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => {
+                                  setResetting(account);
+                                  setNewPassword("");
+                                }}
+                              >
+                                Senha
+                              </button>
+                              {account.id !== user?.id && (
+                                <button
+                                  type="button"
+                                  className={account.ativo ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"}
+                                  onClick={() => toggleActive(account)}
+                                  disabled={saving}
+                                >
+                                  {account.ativo ? "Desativar" : "Reativar"}
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       ) : canUpdate ? (
@@ -767,6 +860,93 @@ export default function Usuarios({ deptos, canUpdate, user, onLogout, onUserUpda
             </div>
             <div className="card-sub">As sessões existentes serão encerradas.</div>
           </form>
+        </Modal>
+      )}
+
+      {approving && (
+        <Modal
+          title={`Aprovar cadastro: ${approving.nome}`}
+          onClose={() => setApproving(null)}
+          footer={<>
+            <button className="btn btn-ghost btn-sm" onClick={() => setApproving(null)} disabled={saving}>
+              Cancelar
+            </button>
+            <button
+              className="btn btn-primary btn-sm"
+              type="submit"
+              form="approve-user-form"
+              disabled={saving || !approveForm.departamento_chave}
+            >
+              {saving ? "Aprovando…" : "Aprovar e liberar acesso"}
+            </button>
+          </>}
+        >
+          <form id="approve-user-form" className="role-form" style={{ padding: 0 }} onSubmit={confirmApprove}>
+            <div className="card-sub" style={{ marginBottom: 12 }}>
+              <strong>{approving.nome}</strong> ({approving.email})
+              {approving.cpf ? ` · CPF ${formatCpf(approving.cpf)}` : ""}
+            </div>
+            <div className="g2">
+              <div className="fg">
+                <label className="fl" htmlFor="approve-user-sector">Setor *</label>
+                <select
+                  id="approve-user-sector"
+                  className="fs"
+                  required
+                  value={approveForm.departamento_chave}
+                  onChange={(event) => setApproveForm((cur) => ({ ...cur, departamento_chave: event.target.value }))}
+                  autoFocus
+                >
+                  <option value="">Selecione o setor…</option>
+                  {deptos.map((department) => (
+                    <option key={department.chave} value={department.chave}>
+                      {department.icone ? `${department.icone} ` : ""}{department.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="fg">
+                <label className="fl" htmlFor="approve-user-role">Role *</label>
+                <select
+                  id="approve-user-role"
+                  className="fs"
+                  required
+                  value={approveForm.papel}
+                  onChange={(event) => setApproveForm((cur) => ({ ...cur, papel: event.target.value }))}
+                >
+                  {assignableRoles.map((role) => (
+                    <option key={role.chave} value={role.chave}>{role.nome}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="form-hint">
+              Ao aprovar, a conta será ativada imediatamente e o usuário poderá entrar com a senha cadastrada.
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {rejecting && (
+        <Modal
+          title="Rejeitar solicitação de cadastro"
+          onClose={() => setRejecting(null)}
+          footer={<>
+            <button className="btn btn-ghost btn-sm" onClick={() => setRejecting(null)} disabled={saving}>
+              Cancelar
+            </button>
+            <button
+              className="btn btn-danger btn-sm"
+              onClick={() => confirmReject(rejecting)}
+              disabled={saving}
+            >
+              {saving ? "Removendo…" : "Rejeitar e excluir"}
+            </button>
+          </>}
+        >
+          <p>
+            Deseja rejeitar e remover a solicitação de cadastro de <strong>{rejecting.nome}</strong> ({rejecting.email})?
+          </p>
         </Modal>
       )}
 
