@@ -2,6 +2,7 @@ import datetime as dt
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -64,6 +65,31 @@ class Department(Base):
     descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
     sla_horas: Mapped[int | None] = mapped_column(Integer, nullable=True)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class Holiday(Base):
+    __tablename__ = "feriados"
+    __table_args__ = (
+        UniqueConstraint("tenant_key", "data", "nome", name="uq_feriados_tenant_data_nome"),
+        Index("ix_feriados_tenant_ativo_data", "tenant_key", "ativo", "data"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_key: Mapped[str] = mapped_column(
+        String(60), default="default", server_default="default", nullable=False, index=True
+    )
+    data: Mapped[dt.date] = mapped_column(Date, nullable=False, index=True)
+    nome: Mapped[str] = mapped_column(String(160), nullable=False)
+    tipo: Mapped[str] = mapped_column(
+        String(30), default="municipal", server_default="municipal", nullable=False
+    )
+    recorrente: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    ativo: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False, index=True
+    )
+    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Role(Base):

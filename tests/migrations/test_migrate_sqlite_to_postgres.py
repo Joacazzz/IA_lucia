@@ -202,5 +202,8 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
             "SELECT COUNT(*) FROM direct_message_attachments"
         ).scalar_one() == 0
         assert connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM feriados"
+        ).scalar_one() == 0
+        assert connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalar_one() == "0014_pending_registration"
+        ).scalar_one() == "0015_business_sla_holidays"

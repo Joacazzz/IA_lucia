@@ -16,6 +16,7 @@ from ...core.access import protocol_departments, protocol_filter
 from ...core.config import settings
 from ...core.rbac import is_admin_or_master
 from ...core.security import require_any_permission, require_permission
+from ...core.sla import compute_department_sla_due_at
 from ...core.workflow import (
     INTENT_RULES,
     STATUS_TO_WORKFLOW_STATE,
@@ -367,9 +368,11 @@ def criar(
         criado_em=agora,
         atualizado_em=agora,
         sla_horas=depto_destino.sla_horas,
-        sla_due_at=(
-            agora + dt.timedelta(hours=depto_destino.sla_horas)
-            if depto_destino.sla_horas is not None else None
+        sla_due_at=compute_department_sla_due_at(
+            db,
+            start_utc=agora,
+            department=depto_destino,
+            tenant_key=_user.get("tenant_key") or "default",
         ),
     )
     db.add(p)
@@ -613,10 +616,11 @@ def atualizar(
                 agora if atualizacao["status"] == "Cancelado" else None
             )
         if departamento_seguinte:
-            atualizacao["sla_due_at"] = (
-                agora + dt.timedelta(hours=departamento_seguinte.sla_horas)
-                if departamento_seguinte.sla_horas is not None
-                else None
+            atualizacao["sla_due_at"] = compute_department_sla_due_at(
+                db,
+                start_utc=agora,
+                department=departamento_seguinte,
+                tenant_key=p.tenant_key or "default",
             )
         if desassociar and "responsavel_user_id" in atualizacao:
             atualizacao["responsavel_nome"] = None

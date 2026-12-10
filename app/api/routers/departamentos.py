@@ -8,8 +8,16 @@ from ...core.rbac import is_master
 from ...core.security import require_permission
 from ...core.workflow import create_approval_request
 from ...db.database import get_db
-from ...db.models import Department
-from ...schemas import AprovacaoOut, DepartamentoCreate, DepartamentoOut, DepartamentoUpdate
+from ...db.documents import utcnow
+from ...db.models import Department, Holiday
+from ...schemas import (
+    AprovacaoOut,
+    DepartamentoCreate,
+    DepartamentoOut,
+    DepartamentoUpdate,
+    FeriadoIn,
+    FeriadoOut,
+)
 from ...services.realtime import manager
 
 router = APIRouter(prefix="/departamentos", tags=["Departamentos"])
@@ -56,6 +64,62 @@ def criar(
         db.rollback()
         raise HTTPException(409, "Já existe um departamento com essa chave.") from exc
     return departamento
+
+
+@router.get("/feriados", response_model=list[FeriadoOut])
+def listar_feriados(
+    db=Depends(get_db),
+    user: dict = Depends(require_permission("departamentos.read")),
+):
+    tenant = user.get("tenant_key") or "default"
+    return list(db.scalars(
+        select(Holiday)
+        .where(Holiday.tenant_key == tenant, Holiday.ativo.is_(True))
+        .order_by(Holiday.recorrente.desc(), Holiday.data.asc(), Holiday.id.asc())
+    ))
+
+
+@router.post("/feriados", status_code=201, response_model=FeriadoOut)
+def criar_feriado(
+    body: FeriadoIn,
+    db=Depends(get_db),
+    user: dict = Depends(require_permission("departamentos.update")),
+):
+    tenant = user.get("tenant_key") or "default"
+    feriado = Holiday(
+        tenant_key=tenant,
+        data=body.data,
+        nome=body.nome,
+        tipo=body.tipo,
+        recorrente=body.recorrente,
+        ativo=True,
+        criado_em=utcnow(),
+    )
+    db.add(feriado)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Já existe um feriado com esta data e nome.") from exc
+    db.refresh(feriado)
+    return feriado
+
+
+@router.delete("/feriados/{feriado_id}")
+def remover_feriado(
+    feriado_id: int,
+    db=Depends(get_db),
+    user: dict = Depends(require_permission("departamentos.update")),
+):
+    tenant = user.get("tenant_key") or "default"
+    feriado = db.scalar(
+        select(Holiday).where(Holiday.id == feriado_id, Holiday.tenant_key == tenant)
+    )
+    if not feriado:
+        raise HTTPException(404, "Feriado não encontrado.")
+    db.delete(feriado)
+    db.commit()
+    return {"mensagem": "Feriado removido."}
 
 
 @router.get("/{chave}", response_model=DepartamentoOut)

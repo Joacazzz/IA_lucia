@@ -10,6 +10,7 @@ from sqlalchemy import select
 from ..db.documents import utcnow
 from ..db.models import ApprovalRequest, Department, Protocol, ProtocolHistory
 from .access import protocol_departments
+from .sla import compute_department_sla_due_at
 
 WORKFLOW_STATES = (
     "ABERTO",
@@ -361,10 +362,11 @@ def apply_workflow_transition(
         protocol.responsavel_user_id = None
         protocol.responsavel_nome = None
         protocol.sla_horas = next_department.sla_horas
-        protocol.sla_due_at = (
-            agora + dt.timedelta(hours=next_department.sla_horas)
-            if next_department.sla_horas is not None
-            else None
+        protocol.sla_due_at = compute_department_sla_due_at(
+            db,
+            start_utc=agora,
+            department=next_department,
+            tenant_key=protocol.tenant_key or "default",
         )
         protocol.sla_warning_sent_at = None
         protocol.sla_breached_sent_at = None

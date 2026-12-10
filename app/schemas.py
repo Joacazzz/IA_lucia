@@ -30,6 +30,7 @@ PresenceStatus = Literal[
     "em_reuniao",
     "home_office",
 ]
+HolidayType = Literal["nacional", "estadual", "municipal", "ponto_facultativo"]
 
 _SAFE_PHOTO_RE = re.compile(
     r"^(data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+|https://[^\s]+)$"
@@ -395,6 +396,28 @@ class DepartamentoUpdate(BaseModel):
     def clean_department_email(cls, value):
         cleaned = _strip_optional(value)
         return _normalize_email(cleaned) if cleaned is not None else None
+
+
+class FeriadoIn(BaseModel):
+    data: dt.date
+    nome: str = Field(min_length=2, max_length=160)
+    tipo: HolidayType = "municipal"
+    recorrente: bool = False
+
+    @field_validator("nome", mode="before")
+    @classmethod
+    def strip_holiday_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class FeriadoOut(ORM):
+    id: int
+    data: dt.date
+    nome: str
+    tipo: HolidayType
+    recorrente: bool
+    ativo: bool
+    criado_em: UtcDateTime
 
 
 # ── Protocolos ──

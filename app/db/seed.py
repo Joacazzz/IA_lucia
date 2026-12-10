@@ -1,4 +1,5 @@
 """Criação dos dados iniciais (executado no startup após as migrações)."""
+import datetime as dt
 import logging
 import secrets
 
@@ -7,7 +8,7 @@ from ..core.rbac import ROLE_DEFAULTS
 from ..core.security import hash_password
 from . import database
 from .documents import utcnow
-from .models import Department, Role, User
+from .models import Department, Holiday, Role, User
 
 log = logging.getLogger("lucia")
 
@@ -24,11 +25,41 @@ DEPARTAMENTOS = [
 ]
 
 
+FERIADOS_NACIONAIS_PADRAO = [
+    (1, 1, "Confraternização Universal"),
+    (4, 21, "Tiradentes"),
+    (5, 1, "Dia do Trabalho"),
+    (9, 7, "Independência do Brasil"),
+    (10, 12, "Nossa Senhora Aparecida"),
+    (11, 2, "Finados"),
+    (11, 15, "Proclamação da República"),
+    (11, 20, "Dia da Consciência Negra"),
+    (12, 25, "Natal"),
+]
+
+
 def init_db() -> None:
     with database.SessionLocal.begin() as db:
         _seed_departamentos(db)
+        _seed_feriados(db)
         _seed_roles(db)
         _seed_admin(db)
+
+
+def _seed_feriados(db) -> None:
+    if db.query(Holiday.id).first():
+        return
+    ano = dt.date.today().year
+    for mes, dia, nome in FERIADOS_NACIONAIS_PADRAO:
+        db.add(Holiday(
+            tenant_key="default",
+            data=dt.date(ano, mes, dia),
+            nome=nome,
+            tipo="nacional",
+            recorrente=True,
+            ativo=True,
+            criado_em=utcnow(),
+        ))
 
 
 def _seed_departamentos(db) -> None:

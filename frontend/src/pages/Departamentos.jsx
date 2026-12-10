@@ -14,6 +14,27 @@ const EMPTY_CREATE = {
   sla_horas: "",
 };
 
+const EMPTY_HOLIDAY = {
+  data: "",
+  nome: "",
+  tipo: "municipal",
+  recorrente: false,
+};
+
+const HOLIDAY_TYPE_BADGE = {
+  nacional: { cls: "b-acc", label: "Nacional" },
+  estadual: { cls: "b-pur", label: "Estadual" },
+  municipal: { cls: "b-grn", label: "Municipal" },
+  ponto_facultativo: { cls: "b-amb", label: "Ponto facultativo" },
+};
+
+function fmtHolidayDate(isoDate, recorrente) {
+  if (!isoDate) return "";
+  const [y, m, d] = String(isoDate).split("-");
+  if (!m || !d) return isoDate;
+  return recorrente ? `${d}/${m} (todo ano)` : `${d}/${m}/${y}`;
+}
+
 export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }) {
   const toast = useToast();
   const [showInactive, setShowInactive] = useState(false);
@@ -23,6 +44,22 @@ export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }
   const [editing, setEditing] = useState(null);
   const [editForm, setEditForm] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [feriados, setFeriados] = useState([]);
+  const [loadingFeriados, setLoadingFeriados] = useState(true);
+  const [holidayModal, setHolidayModal] = useState(false);
+  const [holidayForm, setHolidayForm] = useState(EMPTY_HOLIDAY);
+
+  const loadFeriados = useCallback(() => {
+    setLoadingFeriados(true);
+    api.get("/departamentos/feriados")
+      .then(setFeriados)
+      .catch((error) => toast(error.message, "error"))
+      .finally(() => setLoadingFeriados(false));
+  }, [toast]);
+
+  useEffect(() => {
+    loadFeriados();
+  }, [loadFeriados]);
 
   const loadAllForMaster = useCallback(() => {
     if (!isMaster || !showInactive) {
@@ -108,13 +145,51 @@ export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }
     }
   }
 
+  async function adicionarFeriado(event) {
+    event.preventDefault();
+    if (!holidayForm.data || !holidayForm.nome.trim()) {
+      toast("Informe a data e o nome do feriado.", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const created = await api.post("/departamentos/feriados", {
+        data: holidayForm.data,
+        nome: holidayForm.nome.trim(),
+        tipo: holidayForm.tipo,
+        recorrente: holidayForm.recorrente,
+      });
+      setFeriados((cur) => [...cur, created]);
+      setHolidayModal(false);
+      setHolidayForm(EMPTY_HOLIDAY);
+      toast(`Feriado "${created.nome}" adicionado ao calendário de SLA.`);
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removerFeriado(item) {
+    setSaving(true);
+    try {
+      await api.del(`/departamentos/feriados/${item.id}`);
+      setFeriados((cur) => cur.filter((f) => f.id !== item.id));
+      toast(`Feriado "${item.nome}" removido.`);
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <section className="card section-head-card">
         <div>
           <div className="section-head-title">Departamentos</div>
           <div className="card-sub">
-            {lista.filter((d) => d.ativo).length} ativo(s) · {comSla} com SLA configurado
+            {lista.filter((d) => d.ativo).length} ativo(s) · {comSla} com SLA em horas úteis · {feriados.length} feriado(s) no calendário
           </div>
         </div>
         <div className="filters">
@@ -151,6 +226,142 @@ export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }
           />
         ))}
       </div>
+
+      <section className="card">
+        <div className="card-hd">
+          <div>
+            <div className="card-title">Calendário de Feriados (SLA em horário útil)</div>
+            <div className="card-sub">
+              O prazo dos novos protocolos conta apenas o expediente de cada setor, pulando fins de semana e feriados abaixo.
+            </div>
+          </div>
+          {canUpdate && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => { setHolidayForm(EMPTY_HOLIDAY); setHolidayModal(true); }}
+            >
+              + Adicionar feriado
+            </button>
+          )}
+        </div>
+        {loadingFeriados ? (
+          <div className="loading-line">Carregando feriados…</div>
+        ) : feriados.length === 0 ? (
+          <div className="empty" style={{ padding: 24 }}>
+            <div className="empty-text">Nenhum feriado cadastrado. Cadastre feriados municipais ou pontos facultativos acima.</div>
+          </div>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th style={{ width: 170 }}>Data</th>
+                <th>Descrição</th>
+                <th style={{ width: 170 }}>Tipo</th>
+                {canUpdate && <th style={{ width: 110 }}></th>}
+              </tr>
+            </thead>
+            <tbody>
+              {feriados.map((item) => {
+                const badge = HOLIDAY_TYPE_BADGE[item.tipo] || HOLIDAY_TYPE_BADGE.municipal;
+                return (
+                  <tr key={item.id}>
+                    <td><strong>{fmtHolidayDate(item.data, item.recorrente)}</strong></td>
+                    <td>{item.nome}</td>
+                    <td>
+                      <span className={`badge ${badge.cls}`}>
+                        <span className="bd" />
+                        {badge.label}
+                      </span>
+                    </td>
+                    {canUpdate && (
+                      <td>
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={saving}
+                            onClick={() => removerFeriado(item)}
+                          >
+                            Remover
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      {holidayModal && (
+        <Modal
+          title="Adicionar feriado ao calendário de SLA"
+          onClose={() => setHolidayModal(false)}
+          footer={<>
+            <button className="btn btn-ghost btn-sm" onClick={() => setHolidayModal(false)} disabled={saving}>
+              Cancelar
+            </button>
+            <button className="btn btn-primary btn-sm" type="submit" form="create-holiday-form" disabled={saving}>
+              {saving ? "Salvando…" : "Adicionar feriado"}
+            </button>
+          </>}
+        >
+          <form id="create-holiday-form" className="role-form" style={{ padding: 0 }} onSubmit={adicionarFeriado}>
+            <div className="g2">
+              <div className="fg">
+                <label className="fl" htmlFor="holiday-date">Data *</label>
+                <input
+                  id="holiday-date"
+                  className="fi"
+                  type="date"
+                  required
+                  value={holidayForm.data}
+                  onChange={(e) => setHolidayForm((c) => ({ ...c, data: e.target.value }))}
+                  autoFocus
+                />
+              </div>
+              <div className="fg">
+                <label className="fl" htmlFor="holiday-type">Tipo *</label>
+                <select
+                  id="holiday-type"
+                  className="fs"
+                  value={holidayForm.tipo}
+                  onChange={(e) => setHolidayForm((c) => ({ ...c, tipo: e.target.value }))}
+                >
+                  <option value="municipal">Municipal</option>
+                  <option value="ponto_facultativo">Ponto facultativo</option>
+                  <option value="estadual">Estadual</option>
+                  <option value="nacional">Nacional</option>
+                </select>
+              </div>
+            </div>
+            <div className="fg">
+              <label className="fl" htmlFor="holiday-name">Nome do feriado *</label>
+              <input
+                id="holiday-name"
+                className="fi"
+                required
+                minLength={2}
+                maxLength={160}
+                placeholder="ex.: Aniversário do Município"
+                value={holidayForm.nome}
+                onChange={(e) => setHolidayForm((c) => ({ ...c, nome: e.target.value }))}
+              />
+            </div>
+            <label className="role-permission" style={{ paddingTop: 2 }}>
+              <input
+                type="checkbox"
+                checked={holidayForm.recorrente}
+                onChange={(e) => setHolidayForm((c) => ({ ...c, recorrente: e.target.checked }))}
+              />
+              <span>Feriado fixo anual (repete todo ano no mesmo dia e mês)</span>
+            </label>
+          </form>
+        </Modal>
+      )}
 
       {creating && (
         <Modal
@@ -216,7 +427,7 @@ export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }
                 />
               </div>
               <div className="fg">
-                <label className="fl" htmlFor="new-dept-sla">SLA (horas)</label>
+                <label className="fl" htmlFor="new-dept-sla">SLA (horas úteis)</label>
                 <input
                   id="new-dept-sla"
                   className="fi"
@@ -317,7 +528,7 @@ export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }
                 />
               </div>
               <div className="fg">
-                <label className="fl" htmlFor="edit-dept-sla">SLA (horas corridas)</label>
+                <label className="fl" htmlFor="edit-dept-sla">SLA (horas úteis)</label>
                 <input
                   id="edit-dept-sla"
                   className="fi"
@@ -345,12 +556,12 @@ export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }
             </div>
 
             <div className="fg">
-              <label className="fl" htmlFor="edit-dept-horario">Horário de funcionamento</label>
+              <label className="fl" htmlFor="edit-dept-horario">Horário de funcionamento (usado no SLA)</label>
               <input
                 id="edit-dept-horario"
                 className="fi"
                 maxLength={200}
-                placeholder="ex.: Seg-Sex 08h-18h"
+                placeholder="ex.: Seg-Sex 08h-18h ou Seg-Sex 08h-12h / 13h-17h"
                 value={editForm.horario}
                 onChange={(e) => setEditForm((cur) => ({ ...cur, horario: e.target.value }))}
               />
@@ -424,7 +635,7 @@ function DepartamentoCard({ depto, canUpdate, isMaster, onEdit, onUpdated }) {
         {depto.ativo === false ? (
           <span className="badge b-red"><span className="bd" />Inativo</span>
         ) : depto.sla_horas ? (
-          <span className="badge b-grn"><span className="bd" />{depto.sla_horas} h</span>
+          <span className="badge b-grn"><span className="bd" />{depto.sla_horas} h úteis</span>
         ) : (
           <span className="badge b-gray"><span className="bd" />Sem SLA</span>
         )}
@@ -465,7 +676,7 @@ function DepartamentoCard({ depto, canUpdate, isMaster, onEdit, onUpdated }) {
           {canUpdate && depto.ativo !== false && (
             <div className="depto-sla-inline">
               <label className="fl" htmlFor={`sla-${depto.chave}`} style={{ marginBottom: 4 }}>
-                SLA (horas)
+                SLA (horas úteis)
               </label>
               <div className="depto-sla-controls">
                 <input

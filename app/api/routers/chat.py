@@ -17,6 +17,7 @@ from ...core.access import protocol_departments
 from ...core.config import settings
 from ...core.rbac import is_admin_or_master
 from ...core.security import require_permission
+from ...core.sla import compute_department_sla_due_at
 from ...core.workflow import record_history
 from ...db.database import get_db
 from ...db.documents import utcnow
@@ -771,9 +772,11 @@ def converter_em_protocolo(
         criado_em=agora,
         atualizado_em=agora,
         sla_horas=depto_destino.sla_horas,
-        sla_due_at=(
-            agora + dt.timedelta(hours=depto_destino.sla_horas)
-            if depto_destino.sla_horas is not None else None
+        sla_due_at=compute_department_sla_due_at(
+            db,
+            start_utc=agora,
+            department=depto_destino,
+            tenant_key=tenant,
         ),
     )
     db.add(p)
