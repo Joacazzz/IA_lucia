@@ -112,6 +112,7 @@ export default function App() {
   const [unreadChat, setUnreadChat] = useState(0);
   const [lastChatEvent, setLastChatEvent] = useState(null);
   const [unreadMentions, setUnreadMentions] = useState(0);
+  const [unreadServerNotifs, setUnreadServerNotifs] = useState(0);
   const pageRef = useRef(page);
   pageRef.current = page;
   const userIdRef = useRef(user?.id);
@@ -212,6 +213,18 @@ export default function App() {
   useEffect(() => {
     refreshMentionCount();
   }, [refreshMentionCount, refreshKey]);
+
+  useEffect(() => {
+    if (!token || API_CONFIG_ERROR || !canAny("protocolos.read", "protocol:own", "protocol:queue")) {
+      setUnreadServerNotifs(0);
+      return;
+    }
+    const controller = new AbortController();
+    api.get("/notificacoes?limit=1", { signal: controller.signal })
+      .then((res) => setUnreadServerNotifs(res.unread_count || 0))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [token, refreshKey, canAny]);
 
   useEffect(() => {
     if (!token || API_CONFIG_ERROR || !can("aprovacoes.read")) {
@@ -327,7 +340,7 @@ export default function App() {
     { id: "chat", icon: "💬", label: "Chat", permissions: ["chat:internal_access"], notif: unreadChat || null, group: "Operação" },
     { id: "aprovacoes", icon: "✓", label: "Aprovações", permissions: ["protocol:approve", "aprovacoes.read"], notif: pendingApprovals || null, group: "Operação" },
     { id: "mencoes", icon: "@", label: "Menções", permissions: ["protocolos.read", "protocol:own"], notif: unreadMentions || null, group: "Operação" },
-    { id: "notificacoes", icon: "🔔", label: "Notificações", permissions: ["protocolos.read", "protocol:own"], notif: unread || null, group: "Operação" },
+    { id: "notificacoes", icon: "🔔", label: "Notificações", permissions: ["protocolos.read", "protocol:own"], notif: unreadServerNotifs || null, group: "Operação" },
     { id: "memoria", icon: "🧠", label: "Memória", permissions: ["memory:individual", "memory:global_manage", "memory:audit", "memoria.read"], group: "Gestão" },
     { id: "departamentos", icon: "🏢", label: "Departamentos", permissions: ["departamentos.read"], group: "Gestão" },
     { id: "usuarios", icon: "👥", label: "Usuários", permissions: ["users:manage_ops", "users:manage_all", "usuarios.read"], group: "Gestão" },
@@ -484,7 +497,13 @@ export default function App() {
               />
             )}
             {page === "mencoes" && can("protocolos.read") && <Mencoes onOpenProtocol={openMentionedProtocol} onUnreadChange={setUnreadMentions} />}
-            {page === "notificacoes" && <Notificacoes notifs={notifs} clear={clearNotifications} onOpenProtocol={openProtocolFromNotification} />}
+            {page === "notificacoes" && (
+              <Notificacoes
+                refreshKey={refreshKey}
+                onUnreadChange={setUnreadServerNotifs}
+                onOpenProtocol={openProtocolFromNotification}
+              />
+            )}
             {page === "perfil" && user && (
               <Perfil
                 user={user}

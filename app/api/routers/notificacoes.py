@@ -1,14 +1,109 @@
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from ...core.access import protocol_filter
-from ...core.security import require_permission
+from ...core.security import require_any_permission, require_permission
 from ...db.database import get_db
 from ...db.documents import utcnow
-from ...db.models import MentionNotification, Protocol, ProtocolHistory
-from ...schemas import MencaoListaOut, MencaoOut
+from ...db.models import MentionNotification, Protocol, ProtocolHistory, UserNotification
+from ...schemas import MencaoListaOut, MencaoOut, NotificacaoListaOut, NotificacaoOut
 
 router = APIRouter(prefix="/notificacoes", tags=["Notificações"])
+
+
+@router.get("", response_model=NotificacaoListaOut)
+def listar_notificacoes(
+    tipo: Optional[str] = Query(default=None, max_length=40),
+    somente_nao_lidas: bool = False,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    db=Depends(get_db),
+    user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
+):
+    tenant = user.get("tenant_key") or "default"
+    base = [
+        UserNotification.recipient_user_id == user["id"],
+        UserNotification.tenant_key == tenant,
+    ]
+    unread_count = db.scalar(
+        select(func.count())
+        .select_from(UserNotification)
+        .where(*base, UserNotification.read_at.is_(None))
+    ) or 0
+
+    conditions = list(base)
+    if tipo:
+        if tipo == "sla":
+            conditions.append(
+                UserNotification.tipo.in_(("sla_alerta", "sla_escalonado", "protocolo_parado"))
+            )
+        else:
+            conditions.append(UserNotification.tipo == tipo)
+    if somente_nao_lidas:
+        conditions.append(UserNotification.read_at.is_(None))
+
+    total = db.scalar(
+        select(func.count()).select_from(UserNotification).where(*conditions)
+    ) or 0
+    rows = list(
+        db.scalars(
+            select(UserNotification)
+            .where(*conditions)
+            .order_by(UserNotification.created_at.desc(), UserNotification.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+    )
+    return NotificacaoListaOut(
+        items=[NotificacaoOut.model_validate(item) for item in rows],
+        unread_count=unread_count,
+        total=total,
+    )
+
+
+@router.patch("/{notification_id}/lida", response_model=NotificacaoOut)
+def marcar_notificacao_lida(
+    notification_id: int,
+    db=Depends(get_db),
+    user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
+):
+    tenant = user.get("tenant_key") or "default"
+    item = db.scalar(
+        select(UserNotification).where(
+            UserNotification.id == notification_id,
+            UserNotification.recipient_user_id == user["id"],
+            UserNotification.tenant_key == tenant,
+        )
+    )
+    if not item:
+        raise HTTPException(404, "Notificação não encontrada.")
+    if item.read_at is None:
+        item.read_at = utcnow()
+        db.commit()
+        db.refresh(item)
+    return NotificacaoOut.model_validate(item)
+
+
+@router.post("/marcar-todas-lidas")
+def marcar_todas_lidas(
+    db=Depends(get_db),
+    user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
+):
+    tenant = user.get("tenant_key") or "default"
+    agora = utcnow()
+    result = db.execute(
+        update(UserNotification)
+        .where(
+            UserNotification.recipient_user_id == user["id"],
+            UserNotification.tenant_key == tenant,
+            UserNotification.read_at.is_(None),
+        )
+        .values(read_at=agora)
+    )
+    db.commit()
+    return {"atualizadas": result.rowcount or 0}
 
 
 def _item(notification: MentionNotification, history: ProtocolHistory) -> dict:

@@ -10,13 +10,14 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import case, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
 from ...core.access import protocol_departments, protocol_filter
 from ...core.config import settings
 from ...core.rbac import is_admin_or_master
 from ...core.security import require_any_permission, require_permission
-from ...core.sla import compute_department_sla_due_at
+from ...core.sla import calculate_sla_due_at, compute_department_sla_due_at, load_active_holidays
 from ...core.workflow import (
     INTENT_RULES,
     STATUS_TO_WORKFLOW_STATE,
@@ -33,6 +34,7 @@ from ...db.models import (
     Protocol,
     ProtocolAttachment,
     ProtocolHistory,
+    ProtocolTemplate,
     User,
 )
 from ...schemas import (
@@ -43,6 +45,9 @@ from ...schemas import (
     ProtocoloComentarioIn,
     ProtocoloHistoricoOut,
     ProtocoloIntencaoIn,
+    ProtocoloModeloIn,
+    ProtocoloModeloOut,
+    ProtocoloModeloUpdate,
     ProtocoloOut,
     ProtocoloTransicaoIn,
     ProtoUpdate,
@@ -52,6 +57,7 @@ from ...schemas import (
     WorkflowState,
 )
 from ...services.memory import generate_protocol_snapshot
+from ...services.notifications import notify_department, notify_users
 from ...services.realtime import manager
 
 router = APIRouter(prefix="/protocolos", tags=["Protocolos"])
@@ -274,6 +280,127 @@ def usuarios_mencionaveis(
     return _usuarios_mencionaveis(db, protocolo)
 
 
+@router.get("/modelos", response_model=list[ProtocoloModeloOut])
+def listar_modelos(
+    departamento: Optional[str] = None,
+    incluir_inativos: bool = False,
+    db=Depends(get_db),
+    _user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
+):
+    tenant = _user.get("tenant_key") or "default"
+    conditions = [ProtocolTemplate.tenant_key == tenant]
+    if departamento:
+        conditions.append(ProtocolTemplate.departamento_chave == departamento)
+    if not (incluir_inativos and is_admin_or_master(_user)):
+        conditions.append(ProtocolTemplate.ativo.is_(True))
+    return list(
+        db.scalars(
+            select(ProtocolTemplate)
+            .where(*conditions)
+            .order_by(ProtocolTemplate.departamento_chave.asc(), ProtocolTemplate.nome.asc())
+        )
+    )
+
+
+@router.post("/modelos", status_code=201, response_model=ProtocoloModeloOut)
+def criar_modelo(
+    body: ProtocoloModeloIn,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("departamentos.update")),
+):
+    tenant = _user.get("tenant_key") or "default"
+    depto = db.scalar(
+        select(Department).where(
+            Department.chave == body.departamento_chave,
+            Department.ativo.is_(True),
+        )
+    )
+    if not depto:
+        raise HTTPException(400, "Departamento inválido ou inativo.")
+
+    keys = [c.key for c in body.campos]
+    if len(set(keys)) != len(keys):
+        raise HTTPException(400, "Os campos do modelo devem possuir chaves únicas.")
+
+    agora = utcnow()
+    modelo = ProtocolTemplate(
+        tenant_key=tenant,
+        departamento_chave=body.departamento_chave,
+        nome=body.nome,
+        descricao=body.descricao,
+        prioridade=body.prioridade,
+        sla_horas=body.sla_horas,
+        campos=[c.model_dump() for c in body.campos],
+        ativo=True,
+        criado_em=agora,
+        atualizado_em=agora,
+    )
+    db.add(modelo)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Já existe um modelo com esse nome para este setor.") from exc
+    db.refresh(modelo)
+    return modelo
+
+
+@router.patch("/modelos/{modelo_id}", response_model=ProtocoloModeloOut)
+def atualizar_modelo(
+    modelo_id: int,
+    body: ProtocoloModeloUpdate,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("departamentos.update")),
+):
+    tenant = _user.get("tenant_key") or "default"
+    modelo = db.scalar(
+        select(ProtocolTemplate).where(
+            ProtocolTemplate.id == modelo_id,
+            ProtocolTemplate.tenant_key == tenant,
+        )
+    )
+    if not modelo:
+        raise HTTPException(404, "Modelo de protocolo não encontrado.")
+
+    fields = body.model_dump(exclude_unset=True)
+    if "campos" in fields and fields["campos"] is not None:
+        keys = [c["key"] for c in fields["campos"]]
+        if len(set(keys)) != len(keys):
+            raise HTTPException(400, "Os campos do modelo devem possuir chaves únicas.")
+    for field, value in fields.items():
+        if field == "ativo" and value is None:
+            continue
+        setattr(modelo, field, value)
+    modelo.atualizado_em = utcnow()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Já existe um modelo com esse nome para este setor.") from exc
+    db.refresh(modelo)
+    return modelo
+
+
+@router.delete("/modelos/{modelo_id}")
+def remover_modelo(
+    modelo_id: int,
+    db=Depends(get_db),
+    _user: dict = Depends(require_permission("departamentos.update")),
+):
+    tenant = _user.get("tenant_key") or "default"
+    modelo = db.scalar(
+        select(ProtocolTemplate).where(
+            ProtocolTemplate.id == modelo_id,
+            ProtocolTemplate.tenant_key == tenant,
+        )
+    )
+    if not modelo:
+        raise HTTPException(404, "Modelo de protocolo não encontrado.")
+    db.delete(modelo)
+    db.commit()
+    return {"mensagem": "Modelo removido."}
+
+
 @router.get("/responsaveis-disponiveis", response_model=list[UsuarioPublicoOut])
 def responsaveis_disponiveis(
     departamento: str,
@@ -351,29 +478,109 @@ def criar(
     if len(departamentos_por_chave) != len(departamentos_solicitados):
         raise HTTPException(400, "Departamento de origem ou destino inválido/inativo.")
     depto_destino = departamentos_por_chave[body.departamento_chave]
+    tenant = _user.get("tenant_key") or "default"
+
+    # Aplica modelo de protocolo por setor (campos estruturados, prioridade e SLA útil)
+    modelo: ProtocolTemplate | None = None
+    dados_estruturados: dict | None = None
+    descricao_final = (body.descricao or "").strip()
+    prioridade_final = body.prioridade or "normal"
+    critico_final = body.critico
+    sla_horas_final = depto_destino.sla_horas
+
+    if body.modelo_id is not None:
+        modelo = db.scalar(
+            select(ProtocolTemplate).where(
+                ProtocolTemplate.id == body.modelo_id,
+                ProtocolTemplate.tenant_key == tenant,
+                ProtocolTemplate.ativo.is_(True),
+            )
+        )
+        if not modelo:
+            raise HTTPException(404, "Modelo de protocolo não encontrado ou inativo.")
+        if modelo.departamento_chave != depto_destino.chave:
+            raise HTTPException(
+                400,
+                "O modelo selecionado não pertence ao departamento de destino informado.",
+            )
+        raw_form = body.dados_formulario or {}
+        cleaned_form: dict[str, str | int | float | bool | None] = {}
+        faltando: list[str] = []
+        resumo_linhas: list[str] = []
+        for campo in modelo.campos or []:
+            key = campo.get("key")
+            label = campo.get("label") or key
+            required = bool(campo.get("required"))
+            options = campo.get("options") or []
+            val = raw_form.get(key)
+            if isinstance(val, str):
+                val = val.strip()
+            is_empty = val is None or val == ""
+            if required and is_empty:
+                faltando.append(label)
+                continue
+            if not is_empty:
+                if campo.get("type") == "select" and options and str(val) not in options:
+                    raise HTTPException(
+                        422,
+                        f"Valor inválido para o campo '{label}'.",
+                    )
+                cleaned_form[key] = val
+                resumo_linhas.append(f"{label}: {val}")
+        if faltando:
+            raise HTTPException(
+                422,
+                f"Preencha os campos obrigatórios do modelo: {', '.join(faltando)}.",
+            )
+        dados_estruturados = cleaned_form or None
+        prioridade_final = body.prioridade or modelo.prioridade or "normal"
+        if prioridade_final == "critica":
+            critico_final = True
+        if modelo.sla_horas is not None:
+            sla_horas_final = modelo.sla_horas
+        if not descricao_final:
+            descricao_final = (
+                f"[{modelo.nome}]\n" + "\n".join(resumo_linhas)
+                if resumo_linhas
+                else modelo.nome
+            )
+    elif not descricao_final:
+        raise HTTPException(422, "Informe a descrição da solicitação.")
+
+    if prioridade_final == "critica":
+        critico_final = True
 
     agora = utcnow()
+    sla_due_at = None
+    if sla_horas_final is not None:
+        holidays = load_active_holidays(db, tenant_key=tenant)
+        sla_due_at = calculate_sla_due_at(
+            agora,
+            sla_horas_final,
+            horario=depto_destino.horario,
+            holidays=holidays,
+        )
+
     p = Protocol(
         numero=None,
-        tenant_key=_user.get("tenant_key") or "default",
+        tenant_key=tenant,
         departamento_origem_chave=origem,
         departamento_chave=body.departamento_chave,
         departamento_proximo_chave=proximo,
         criado_por_user_id=_user["id"],
         criado_por_nome=_user["nome"],
-        descricao=body.descricao,
+        descricao=descricao_final,
         status="Aberto",
         workflow_state="ABERTO",
-        critico=body.critico,
+        prioridade=prioridade_final,
+        critico=critico_final,
+        modelo_id=modelo.id if modelo else None,
+        modelo_nome=modelo.nome if modelo else None,
+        dados_formulario=dados_estruturados,
         criado_em=agora,
         atualizado_em=agora,
-        sla_horas=depto_destino.sla_horas,
-        sla_due_at=compute_department_sla_due_at(
-            db,
-            start_utc=agora,
-            department=depto_destino,
-            tenant_key=_user.get("tenant_key") or "default",
-        ),
+        sla_horas=sla_horas_final,
+        sla_due_at=sla_due_at,
     )
     db.add(p)
     db.flush()
@@ -386,12 +593,30 @@ def criar(
         {
             "status": "Aberto",
             "workflow_state": "ABERTO",
-            "critico": body.critico,
+            "prioridade": prioridade_final,
+            "critico": critico_final,
+            "modelo": modelo.nome if modelo else None,
             "origem": origem,
             "destino": body.departamento_chave,
             "proximo": proximo,
         },
         to_state="ABERTO",
+    )
+    notify_department(
+        db,
+        departamento_chave=depto_destino.chave,
+        tenant_key=tenant,
+        tipo="chegou_setor",
+        titulo=f"Chegou no seu setor · {p.numero}",
+        mensagem=(
+            f"Nova solicitação {p.numero}"
+            + (f" ({modelo.nome})" if modelo else "")
+            + f" de {departamentos_por_chave[origem].nome} para {depto_destino.nome}."
+        ),
+        severidade="warning" if critico_final else "info",
+        protocolo_numero=p.numero,
+        exclude_user_id=_user["id"],
+        created_at=agora,
     )
     db.commit()
 
@@ -514,6 +739,10 @@ def atualizar(
                     409,
                     "O próximo setor está inativo; reative-o antes de concluir esta etapa.",
                 )
+    if campos.get("prioridade") is not None and campos["prioridade"] != p.prioridade:
+        atualizacao["prioridade"] = campos["prioridade"]
+        if campos["prioridade"] == "critica":
+            atualizacao["critico"] = True
     if campos.get("critico") is not None and campos["critico"] != p.critico:
         atualizacao["critico"] = campos["critico"]
         historicos.append((
@@ -638,6 +867,41 @@ def atualizar(
             )
         if p.workflow_state == "CONCLUIDO" and old_workflow_state != "CONCLUIDO":
             generate_protocol_snapshot(db, p, actor=_user, gatilho="encerrado")
+        # Notificações persistidas: atribuição direta e encaminhamento para outro setor
+        if (
+            not departamento_seguinte
+            and "responsavel_user_id" in atualizacao
+            and atualizacao["responsavel_user_id"] is not None
+        ):
+            notify_users(
+                db,
+                recipient_ids=[atualizacao["responsavel_user_id"]],
+                tenant_key=p.tenant_key or "default",
+                tipo="atribuido_voce",
+                titulo=f"Protocolo atribuído a você · {p.numero}",
+                mensagem=f"{_user['nome']} atribuiu o protocolo {p.numero} para você.",
+                severidade="warning" if p.critico else "info",
+                protocolo_numero=p.numero,
+                departamento_chave=p.departamento_chave,
+                exclude_user_id=_user["id"],
+                created_at=agora,
+            )
+        if departamento_seguinte:
+            notify_department(
+                db,
+                departamento_chave=departamento_seguinte.chave,
+                tenant_key=p.tenant_key or "default",
+                tipo="chegou_setor",
+                titulo=f"Chegou no seu setor · {p.numero}",
+                mensagem=(
+                    f"Protocolo {p.numero} encaminhado para {departamento_seguinte.nome} "
+                    f"por {_user['nome']}."
+                ),
+                severidade="warning" if p.critico else "info",
+                protocolo_numero=p.numero,
+                exclude_user_id=_user["id"],
+                created_at=agora,
+            )
         db.commit()
 
         partes_mensagem = []
@@ -1075,6 +1339,19 @@ def comentar(
             history_id=history.id,
             created_at=history.created_at,
         ))
+    if mencoes:
+        notify_users(
+            db,
+            recipient_ids=[u.id for u in mencoes],
+            tenant_key=p.tenant_key or "default",
+            tipo="nova_mencao",
+            titulo=f"Você foi mencionado · {p.numero}",
+            mensagem=f"{_user['nome']} mencionou você no protocolo {p.numero}: {(comentario or '')[:180]}",
+            severidade="success",
+            protocolo_numero=p.numero,
+            departamento_chave=p.departamento_chave,
+            created_at=history.created_at,
+        )
     db.commit()
 
     anexo_suffix = (

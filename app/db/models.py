@@ -174,9 +174,19 @@ class Protocol(Base):
     workflow_state: Mapped[str] = mapped_column(
         String(40), default="ABERTO", server_default="ABERTO", index=True
     )
+    prioridade: Mapped[str] = mapped_column(
+        String(20), default="normal", server_default="normal", nullable=False
+    )
     critico: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", index=True
     )
+    modelo_id: Mapped[int | None] = mapped_column(
+        ForeignKey("protocolo_modelos.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    modelo_nome: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    dados_formulario: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     bloqueio_motivo: Mapped[str | None] = mapped_column(Text, nullable=True)
     criado_em: Mapped[dt.datetime] = mapped_column(DateTime, index=True)
     atualizado_em: Mapped[dt.datetime] = mapped_column(DateTime)
@@ -506,3 +516,61 @@ class DirectMessageAttachment(Base):
         nullable=True,
     )
     criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class ProtocolTemplate(Base):
+    __tablename__ = "protocolo_modelos"
+    __table_args__ = (
+        UniqueConstraint("tenant_key", "departamento_chave", "nome", name="uq_modelo_tenant_depto_nome"),
+        Index("ix_modelo_tenant_depto_ativo", "tenant_key", "departamento_chave", "ativo"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_key: Mapped[str] = mapped_column(
+        String(60), default="default", server_default="default", nullable=False, index=True
+    )
+    departamento_chave: Mapped[str] = mapped_column(
+        ForeignKey("departamentos.chave", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    nome: Mapped[str] = mapped_column(String(160), nullable=False)
+    descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prioridade: Mapped[str] = mapped_column(
+        String(20), default="normal", server_default="normal", nullable=False
+    )
+    sla_horas: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    campos: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    ativo: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False, index=True
+    )
+    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    atualizado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class UserNotification(Base):
+    __tablename__ = "notificacoes"
+    __table_args__ = (
+        Index("ix_notificacoes_user_read_created", "recipient_user_id", "read_at", "created_at"),
+        Index("ix_notificacoes_tenant_user_tipo", "tenant_key", "recipient_user_id", "tipo"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_key: Mapped[str] = mapped_column(
+        String(60), default="default", server_default="default", nullable=False, index=True
+    )
+    recipient_user_id: Mapped[int] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    tipo: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    severidade: Mapped[str] = mapped_column(
+        String(20), default="info", server_default="info", nullable=False
+    )
+    titulo: Mapped[str] = mapped_column(String(160), nullable=False)
+    mensagem: Mapped[str] = mapped_column(Text, nullable=False)
+    protocolo_numero: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    departamento_chave: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    read_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)

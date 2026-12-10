@@ -8,7 +8,7 @@ from ..core.rbac import ROLE_DEFAULTS
 from ..core.security import hash_password
 from . import database
 from .documents import utcnow
-from .models import Department, Holiday, Role, User
+from .models import Department, Holiday, ProtocolTemplate, Role, User
 
 log = logging.getLogger("lucia")
 
@@ -38,12 +38,93 @@ FERIADOS_NACIONAIS_PADRAO = [
 ]
 
 
+MODELOS_PROTOCOLO_PADRAO = [
+    {
+        "departamento_chave": "ti",
+        "nome": "Acesso a Sistema / Novo Usuário",
+        "descricao": "Liberação de login, permissões, e-mail corporativo ou acesso a sistemas internos.",
+        "prioridade": "normal",
+        "sla_horas": 8,
+        "campos": [
+            {"key": "sistema", "label": "Sistema / Plataforma", "type": "select", "required": True, "options": ["E-mail Corporativo", "ERP / Financeiro", "VPN / Rede", "Sistema de Protocolos", "Outro"]},
+            {"key": "colaborador", "label": "Nome do colaborador", "type": "text", "required": True, "placeholder": "Nome completo e matrícula"},
+            {"key": "perfil_acesso", "label": "Perfil de acesso desejado", "type": "text", "required": True, "placeholder": "ex.: Leitura, Operador, Gestor"},
+            {"key": "justificativa", "label": "Justificativa", "type": "textarea", "required": False, "placeholder": "Motivo da solicitação"},
+        ],
+    },
+    {
+        "departamento_chave": "ti",
+        "nome": "Incidente Crítico / Sistema Indisponível",
+        "descricao": "Indisponibilidade de sistema, rede ou equipamento crítico que bloqueia o trabalho.",
+        "prioridade": "critica",
+        "sla_horas": 2,
+        "campos": [
+            {"key": "sistema_afetado", "label": "Sistema ou equipamento afetado", "type": "text", "required": True, "placeholder": "ex.: Servidor de arquivos, ERP, Rede Wi-Fi"},
+            {"key": "impacto", "label": "Abrangência do impacto", "type": "select", "required": True, "options": ["Todo o órgão", "Setor inteiro", "Equipe específica", "Individual"]},
+            {"key": "horario_inicio", "label": "Horário de início", "type": "text", "required": False, "placeholder": "ex.: Hoje às 09h15"},
+            {"key": "erro_detalhes", "label": "Mensagem de erro / detalhes", "type": "textarea", "required": True, "placeholder": "Descreva o comportamento observado"},
+        ],
+    },
+    {
+        "departamento_chave": "compras",
+        "nome": "Requisição de Compra / Cotação",
+        "descricao": "Solicitação de aquisição de materiais, equipamentos ou contratação de serviços.",
+        "prioridade": "normal",
+        "sla_horas": 24,
+        "campos": [
+            {"key": "item_servico", "label": "Item ou serviço solicitado", "type": "text", "required": True, "placeholder": "Especificação clara do item"},
+            {"key": "quantidade", "label": "Quantidade", "type": "number", "required": True, "placeholder": "ex.: 10"},
+            {"key": "centro_custo", "label": "Centro de custo / Dotação", "type": "text", "required": True, "placeholder": "ex.: Manutenção predial / TI"},
+            {"key": "valor_estimado", "label": "Valor estimado (R$)", "type": "text", "required": False, "placeholder": "ex.: 2.500,00"},
+            {"key": "prazo_desejado", "label": "Data desejada para entrega", "type": "date", "required": False},
+            {"key": "justificativa", "label": "Justificativa da aquisição", "type": "textarea", "required": False, "placeholder": "Por que este item/serviço é necessário?"},
+        ],
+    },
+    {
+        "departamento_chave": "obras",
+        "nome": "Vistoria / Licença ou Manutenção de Obra",
+        "descricao": "Pedido de vistoria técnica, alvará, reforma ou manutenção predial/viária.",
+        "prioridade": "alta",
+        "sla_horas": 16,
+        "campos": [
+            {"key": "local_obra", "label": "Endereço / Local da obra", "type": "text", "required": True, "placeholder": "Rua, número, bairro ou prédio público"},
+            {"key": "tipo_demanda", "label": "Tipo de solicitação", "type": "select", "required": True, "options": ["Vistoria técnica", "Alvará / Licença", "Manutenção predial", "Reforma / Adequação"]},
+            {"key": "responsavel_local", "label": "Contato / Responsável no local", "type": "text", "required": True, "placeholder": "Nome e telefone/ramal"},
+            {"key": "processo_anterior", "label": "Nº de processo anterior (se houver)", "type": "text", "required": False, "placeholder": "Opcional"},
+            {"key": "detalhes", "label": "Descrição técnica da intervenção", "type": "textarea", "required": False, "placeholder": "Metragem, urgência ou observações"},
+        ],
+    },
+]
+
+
 def init_db() -> None:
     with database.SessionLocal.begin() as db:
         _seed_departamentos(db)
         _seed_feriados(db)
+        _seed_modelos_protocolo(db)
         _seed_roles(db)
         _seed_admin(db)
+
+
+def _seed_modelos_protocolo(db) -> None:
+    if db.query(ProtocolTemplate.id).first():
+        return
+    agora = utcnow()
+    for tpl in MODELOS_PROTOCOLO_PADRAO:
+        if not db.query(Department).filter_by(chave=tpl["departamento_chave"]).first():
+            continue
+        db.add(ProtocolTemplate(
+            tenant_key="default",
+            departamento_chave=tpl["departamento_chave"],
+            nome=tpl["nome"],
+            descricao=tpl["descricao"],
+            prioridade=tpl["prioridade"],
+            sla_horas=tpl["sla_horas"],
+            campos=tpl["campos"],
+            ativo=True,
+            criado_em=agora,
+            atualizado_em=agora,
+        ))
 
 
 def _seed_feriados(db) -> None:
@@ -76,6 +157,7 @@ def _seed_departamentos(db) -> None:
             descricao=descricao,
             ativo=True,
         ))
+    db.flush()
 
 
 def _seed_roles(db) -> None:

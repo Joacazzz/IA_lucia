@@ -43,6 +43,7 @@ from ...schemas import (
     DirectMessageOut,
     ProtocoloOut,
 )
+from ...services.notifications import notify_department
 from ...services.realtime import manager
 
 router = APIRouter(prefix="/chat", tags=["Chat Interno"])
@@ -806,6 +807,22 @@ def converter_em_protocolo(
 
     for m in selected_messages:
         m.converted_protocol_numero = p.numero
+
+    notify_department(
+        db,
+        departamento_chave=p.departamento_chave,
+        tenant_key=tenant,
+        tipo="chegou_setor",
+        titulo=f"Chegou no seu setor · {p.numero}",
+        mensagem=(
+            f"Nova solicitação {p.numero} (convertida do Chat por {user['nome']}): "
+            f"{deptos_by_key[origem].nome} → {depto_destino.nome}"
+        ),
+        severidade="warning" if p.critico else "info",
+        protocolo_numero=p.numero,
+        exclude_user_id=user["id"],
+        created_at=agora,
+    )
 
     participants = list(db.scalars(
         select(ChatParticipant.user_id).where(ChatParticipant.conversation_id == conv.id)

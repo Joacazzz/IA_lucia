@@ -11,6 +11,7 @@ from ..db.documents import utcnow
 from ..db.models import ApprovalRequest, Department, Protocol, ProtocolHistory
 from .access import protocol_departments
 from .sla import compute_department_sla_due_at
+from ..services.notifications import notify_department
 
 WORKFLOW_STATES = (
     "ABERTO",
@@ -417,6 +418,21 @@ def apply_workflow_transition(
                 "para": next_department.chave,
                 "setor_nome": next_department.nome,
             },
+            created_at=agora,
+        )
+        notify_department(
+            db,
+            departamento_chave=next_department.chave,
+            tenant_key=protocol.tenant_key or "default",
+            tipo="chegou_setor",
+            titulo=f"Chegou no seu setor · {protocol.numero}",
+            mensagem=(
+                f"Protocolo {protocol.numero}: etapa concluída e encaminhada "
+                f"para {next_department.nome}."
+            ),
+            severidade="warning" if protocol.critico else "info",
+            protocolo_numero=protocol.numero,
+            exclude_user_id=actor.get("id"),
             created_at=agora,
         )
         ws_event = {

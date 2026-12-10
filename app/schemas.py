@@ -31,6 +31,9 @@ PresenceStatus = Literal[
     "home_office",
 ]
 HolidayType = Literal["nacional", "estadual", "municipal", "ponto_facultativo"]
+ProtocolPriority = Literal["baixa", "normal", "alta", "critica"]
+TemplateFieldType = Literal["text", "textarea", "select", "number", "date"]
+NotificationSeverity = Literal["info", "warning", "critical", "success"]
 
 _SAFE_PHOTO_RE = re.compile(
     r"^(data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+|https://[^\s]+)$"
@@ -421,12 +424,85 @@ class FeriadoOut(ORM):
 
 
 # ── Protocolos ──
+class TemplateCampoIn(BaseModel):
+    key: str = Field(pattern=r"^[a-z][a-z0-9_]{1,49}$")
+    label: str = Field(min_length=2, max_length=120)
+    type: TemplateFieldType = "text"
+    required: bool = False
+    placeholder: Optional[str] = Field(default=None, max_length=200)
+    options: list[str] = Field(default_factory=list, max_length=30)
+
+    @field_validator("label", mode="before")
+    @classmethod
+    def strip_field_label(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("placeholder", mode="before")
+    @classmethod
+    def clean_field_placeholder(cls, value):
+        return _strip_optional(value)
+
+
+class ProtocoloModeloIn(BaseModel):
+    departamento_chave: str = Field(min_length=2, max_length=40)
+    nome: str = Field(min_length=2, max_length=160)
+    descricao: Optional[str] = Field(default=None, max_length=600)
+    prioridade: ProtocolPriority = "normal"
+    sla_horas: Optional[int] = Field(default=None, ge=1, le=8760)
+    campos: list[TemplateCampoIn] = Field(default_factory=list, max_length=25)
+
+    @field_validator("nome", mode="before")
+    @classmethod
+    def strip_model_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("descricao", mode="before")
+    @classmethod
+    def clean_model_desc(cls, value):
+        return _strip_optional(value)
+
+
+class ProtocoloModeloUpdate(BaseModel):
+    nome: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    descricao: Optional[str] = Field(default=None, max_length=600)
+    prioridade: Optional[ProtocolPriority] = None
+    sla_horas: Optional[int] = Field(default=None, ge=1, le=8760)
+    campos: Optional[list[TemplateCampoIn]] = Field(default=None, max_length=25)
+    ativo: Optional[bool] = None
+
+    @field_validator("nome", mode="before")
+    @classmethod
+    def strip_model_update_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("descricao", mode="before")
+    @classmethod
+    def clean_model_update_desc(cls, value):
+        return _strip_optional(value)
+
+
+class ProtocoloModeloOut(ORM):
+    id: int
+    departamento_chave: str
+    nome: str
+    descricao: Optional[str] = None
+    prioridade: ProtocolPriority = "normal"
+    sla_horas: Optional[int] = None
+    campos: list[dict] = Field(default_factory=list)
+    ativo: bool = True
+    criado_em: UtcDateTime
+    atualizado_em: UtcDateTime
+
+
 class ProtoCreate(BaseModel):
     departamento_origem_chave: Optional[str] = None
     departamento_chave: str
     departamento_proximo_chave: Optional[str] = None
-    descricao: str = Field(min_length=1, max_length=10_000)
+    descricao: str = Field(default="", max_length=10_000)
+    prioridade: Optional[ProtocolPriority] = None
     critico: bool = False
+    modelo_id: Optional[int] = None
+    dados_formulario: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
 
 
 class ProtoUpdate(BaseModel):
@@ -434,6 +510,7 @@ class ProtoUpdate(BaseModel):
     workflow_state: Optional[WorkflowState] = None
     descricao: Optional[str] = Field(default=None, max_length=10_000)
     responsavel_user_id: Optional[int] = None
+    prioridade: Optional[ProtocolPriority] = None
     critico: Optional[bool] = None
     arquivado: Optional[bool] = None
     motivo: Optional[str] = Field(default=None, max_length=500)
@@ -463,7 +540,11 @@ class ProtocoloOut(ORM):
     arquivado_em: Optional[UtcDateTime] = None
     status: str
     workflow_state: WorkflowState = "ABERTO"
+    prioridade: ProtocolPriority = "normal"
     critico: bool = False
+    modelo_id: Optional[int] = None
+    modelo_nome: Optional[str] = None
+    dados_formulario: Optional[dict[str, str | int | float | bool | None]] = None
     bloqueio_motivo: Optional[str] = None
     criado_em: UtcDateTime
     atualizado_em: UtcDateTime
@@ -823,6 +904,24 @@ class MencaoOut(BaseModel):
 class MencaoListaOut(BaseModel):
     items: list[MencaoOut]
     unread_count: int
+
+
+class NotificacaoOut(ORM):
+    id: int
+    tipo: str
+    severidade: NotificationSeverity = "info"
+    titulo: str
+    mensagem: str
+    protocolo_numero: Optional[str] = None
+    departamento_chave: Optional[str] = None
+    created_at: UtcDateTime
+    read_at: Optional[UtcDateTime] = None
+
+
+class NotificacaoListaOut(BaseModel):
+    items: list[NotificacaoOut]
+    unread_count: int
+    total: int
 
 
 class ProtocoloHistoricoOut(ORM):

@@ -17,6 +17,7 @@ from ..core.workflow import record_history
 from ..db import database
 from ..db.documents import utcnow
 from ..db.models import Protocol
+from .notifications import notify_sla_event
 from .realtime import manager
 
 log = logging.getLogger("lucia.sla_worker")
@@ -133,13 +134,24 @@ def scan_deadlines_and_escalate(
                 },
                 created_at=agora,
             )
+            msg_warn = (
+                f"SLA próximo do vencimento no protocolo {p.numero} "
+                f"({minutos_restantes} min restantes)."
+            )
+            notify_sla_event(
+                db,
+                p,
+                tipo="sla_alerta",
+                titulo=f"SLA próximo do vencimento · {p.numero}",
+                mensagem=msg_warn,
+                severidade="warning",
+                include_admins=False,
+                created_at=agora,
+            )
             ws_events.append({
                 "tipo": "sla_alerta",
                 "severidade": "warning",
-                "mensagem": (
-                    f"SLA próximo do vencimento no protocolo {p.numero} "
-                    f"({minutos_restantes} min restantes)."
-                ),
+                "mensagem": msg_warn,
                 "protocolo": p.numero,
                 "workflow_state": p.workflow_state,
                 "departamento": p.departamento_chave,
@@ -176,13 +188,24 @@ def scan_deadlines_and_escalate(
                 },
                 created_at=agora,
             )
+            msg_breach = (
+                f"Escalonamento: protocolo {p.numero} ultrapassou o SLA "
+                f"(atraso de {atraso_minutos} min)."
+            )
+            notify_sla_event(
+                db,
+                p,
+                tipo="sla_escalonado",
+                titulo=f"SLA ultrapassado · {p.numero}",
+                mensagem=msg_breach,
+                severidade="critical",
+                include_admins=True,
+                created_at=agora,
+            )
             ws_events.append({
                 "tipo": "sla_escalonado",
                 "severidade": "critical",
-                "mensagem": (
-                    f"Escalonamento: protocolo {p.numero} ultrapassou o SLA "
-                    f"(atraso de {atraso_minutos} min)."
-                ),
+                "mensagem": msg_breach,
                 "protocolo": p.numero,
                 "workflow_state": p.workflow_state,
                 "departamento": p.departamento_chave,
@@ -219,13 +242,24 @@ def scan_deadlines_and_escalate(
                 },
                 created_at=agora,
             )
+            msg_stalled = (
+                f"Protocolo {p.numero} parado em {p.workflow_state} "
+                f"há {horas_parado} h — escalonado para atenção."
+            )
+            notify_sla_event(
+                db,
+                p,
+                tipo="protocolo_parado",
+                titulo=f"Protocolo parado · {p.numero}",
+                mensagem=msg_stalled,
+                severidade="warning",
+                include_admins=True,
+                created_at=agora,
+            )
             ws_events.append({
                 "tipo": "protocolo_parado",
                 "severidade": "warning",
-                "mensagem": (
-                    f"Protocolo {p.numero} parado em {p.workflow_state} "
-                    f"há {horas_parado} h — escalonado para atenção."
-                ),
+                "mensagem": msg_stalled,
                 "protocolo": p.numero,
                 "workflow_state": p.workflow_state,
                 "departamento": p.departamento_chave,

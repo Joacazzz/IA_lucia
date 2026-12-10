@@ -1067,6 +1067,23 @@ function DetalheProtocolo({
               <span className="dv">{proto.criado_por_nome || "—"}</span>
             </div>
             <div className="meta-item">
+              <span className="dk">Prioridade / Modelo</span>
+              <span className="dv" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <span className={`badge ${
+                  proto.prioridade === "critica" ? "b-red"
+                    : proto.prioridade === "alta" ? "b-amb"
+                      : proto.prioridade === "baixa" ? "b-gray"
+                        : "b-acc"
+                }`}>
+                  <span className="bd" />
+                  {(proto.prioridade || "normal").toUpperCase()}
+                </span>
+                {proto.modelo_nome && (
+                  <span className="trigger-pill">{proto.modelo_nome}</span>
+                )}
+              </span>
+            </div>
+            <div className="meta-item">
               <span className="dk">Abertura / Atualização</span>
               <span className="dv">{fmtDate(proto.criado_em)} · {fmtDate(proto.atualizado_em)}</span>
             </div>
@@ -1083,6 +1100,22 @@ function DetalheProtocolo({
               </span>
             </div>
           </div>
+
+          {proto.dados_formulario && Object.keys(proto.dados_formulario).length > 0 && (
+            <div className="card" style={{ marginTop: 12, padding: "12px 14px", background: "var(--bg3)" }}>
+              <div className="fl" style={{ marginBottom: 8 }}>
+                Dados do modelo {proto.modelo_nome ? `· ${proto.modelo_nome}` : ""}
+              </div>
+              <div className="meta-grid">
+                {Object.entries(proto.dados_formulario).map(([k, v]) => (
+                  <div key={k} className="meta-item">
+                    <span className="dk">{k.replace(/_/g, " ")}</span>
+                    <span className="dv" style={{ whiteSpace: "pre-wrap" }}>{String(v)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="fg" style={{ marginTop: 14 }}>
             <label className="fl" htmlFor={`resp-${proto.numero}`}>Responsável</label>
@@ -1527,17 +1560,65 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
     departamento_chave: "",
     departamento_proximo_chave: "",
     descricao: "",
+    prioridade: "normal",
     critico: false,
   });
+  const [modelos, setModelos] = useState([]);
+  const [selectedModeloId, setSelectedModeloId] = useState("");
+  const [formValues, setFormValues] = useState({});
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
   const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
 
   const isOwnUserWithoutSector = user?.papel === "user" && !user?.departamento_chave;
 
+  useEffect(() => {
+    setSelectedModeloId("");
+    setFormValues({});
+    if (!f.departamento_chave) {
+      setModelos([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    api.get(`/protocolos/modelos?departamento=${encodeURIComponent(f.departamento_chave)}`, { signal: ctrl.signal })
+      .then(setModelos)
+      .catch(() => {
+        if (!ctrl.signal.aborted) setModelos([]);
+      });
+    return () => ctrl.abort();
+  }, [f.departamento_chave]);
+
+  const activeModelo = modelos.find((m) => String(m.id) === String(selectedModeloId)) || null;
+
+  function selecionarModelo(idStr) {
+    setSelectedModeloId(idStr);
+    setFormValues({});
+    const tpl = modelos.find((m) => String(m.id) === String(idStr));
+    if (tpl) {
+      setF((prev) => ({
+        ...prev,
+        prioridade: tpl.prioridade || "normal",
+        critico: tpl.prioridade === "critica",
+      }));
+    } else {
+      setF((prev) => ({ ...prev, prioridade: "normal", critico: false }));
+    }
+  }
+
   async function salvar() {
-    if ((!isOwnUserWithoutSector && !f.departamento_origem_chave) || !f.departamento_chave || !f.descricao.trim()) {
-      return setErr("Selecione os departamentos necessários e informe a descrição.");
+    if ((!isOwnUserWithoutSector && !f.departamento_origem_chave) || !f.departamento_chave) {
+      return setErr("Selecione os departamentos necessários.");
+    }
+    if (!activeModelo && !f.descricao.trim()) {
+      return setErr("Informe a descrição da solicitação.");
+    }
+    if (activeModelo) {
+      const missing = (activeModelo.campos || [])
+        .filter((c) => c.required && !String(formValues[c.key] ?? "").trim())
+        .map((c) => c.label);
+      if (missing.length > 0) {
+        return setErr(`Preencha os campos obrigatórios: ${missing.join(", ")}.`);
+      }
     }
     if (
       (f.departamento_origem_chave && f.departamento_origem_chave === f.departamento_chave)
@@ -1549,7 +1630,11 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
     setSaving(true);
     setErr("");
     try {
-      const payload = { ...f };
+      const payload = {
+        ...f,
+        modelo_id: activeModelo ? activeModelo.id : null,
+        dados_formulario: activeModelo ? formValues : {},
+      };
       if (!isAdmin && !isOwnUserWithoutSector) delete payload.departamento_origem_chave;
       if (!payload.departamento_origem_chave) delete payload.departamento_origem_chave;
       const p = await api.post("/protocolos", payload);
@@ -1608,6 +1693,93 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
           {deptos.filter((d) => d.chave !== f.departamento_origem_chave).map((d) => <option key={d.chave} value={d.chave}>{d.icone} {d.nome}</option>)}
         </select>
       </div>
+
+      {modelos.length > 0 && (
+        <div className="fg">
+          <label className="fl" htmlFor="proto-modelo">Modelo do setor (opcional)</label>
+          <select
+            id="proto-modelo"
+            className="fs"
+            value={selectedModeloId}
+            onChange={(e) => selecionarModelo(e.target.value)}
+          >
+            <option value="">Solicitação livre (sem modelo)</option>
+            {modelos.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.nome}
+                {m.sla_horas ? ` · SLA ${m.sla_horas}h úteis` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {activeModelo && (
+        <div className="card" style={{ padding: "12px 14px", marginBottom: 14, background: "var(--bg3)" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+            <strong style={{ fontSize: 13 }}>{activeModelo.nome}</strong>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <span className={`badge ${
+                activeModelo.prioridade === "critica" ? "b-red"
+                  : activeModelo.prioridade === "alta" ? "b-amb"
+                    : "b-acc"
+              }`}>
+                <span className="bd" />
+                Prioridade {(activeModelo.prioridade || "normal").toUpperCase()}
+              </span>
+              {activeModelo.sla_horas && (
+                <span className="badge b-grn">
+                  <span className="bd" />
+                  SLA {activeModelo.sla_horas}h úteis
+                </span>
+              )}
+            </div>
+          </div>
+          {activeModelo.descricao && (
+            <div className="form-hint" style={{ marginBottom: 10 }}>{activeModelo.descricao}</div>
+          )}
+          {(activeModelo.campos || []).map((campo) => (
+            <div className="fg" key={campo.key}>
+              <label className="fl" htmlFor={`tpl-${campo.key}`}>
+                {campo.label}{campo.required ? " *" : ""}
+              </label>
+              {campo.type === "select" ? (
+                <select
+                  id={`tpl-${campo.key}`}
+                  className="fs"
+                  required={campo.required}
+                  value={formValues[campo.key] ?? ""}
+                  onChange={(e) => setFormValues((cur) => ({ ...cur, [campo.key]: e.target.value }))}
+                >
+                  <option value="">Selecione…</option>
+                  {(campo.options || []).map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              ) : campo.type === "textarea" ? (
+                <textarea
+                  id={`tpl-${campo.key}`}
+                  className="ft"
+                  style={{ minHeight: 64 }}
+                  placeholder={campo.placeholder || ""}
+                  value={formValues[campo.key] ?? ""}
+                  onChange={(e) => setFormValues((cur) => ({ ...cur, [campo.key]: e.target.value }))}
+                />
+              ) : (
+                <input
+                  id={`tpl-${campo.key}`}
+                  className="fi"
+                  type={campo.type === "number" ? "number" : campo.type === "date" ? "date" : "text"}
+                  placeholder={campo.placeholder || ""}
+                  value={formValues[campo.key] ?? ""}
+                  onChange={(e) => setFormValues((cur) => ({ ...cur, [campo.key]: e.target.value }))}
+                />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="fg"><label className="fl">Próximo setor (opcional)</label>
         <select className="fs" value={f.departamento_proximo_chave} onChange={set("departamento_proximo_chave")}>
           <option value="">Sem segunda etapa</option>
@@ -1617,8 +1789,36 @@ function ModalNovo({ deptos, user, isAdmin, onClose, onCreated }) {
           )).map((d) => <option key={d.chave} value={d.chave}>{d.icone} {d.nome}</option>)}
         </select>
       </div>
-      <div className="fg"><label className="fl">Descrição *</label>
-        <textarea className="ft" placeholder="Descreva detalhadamente…" value={f.descricao} onChange={set("descricao")} /></div>
+      <div className="fg">
+        <label className="fl">{activeModelo ? "Observações adicionais (opcional)" : "Descrição *"}</label>
+        <textarea
+          className="ft"
+          placeholder={activeModelo ? "Complemente se necessário (os campos do modelo já serão incluídos)…" : "Descreva detalhadamente…"}
+          value={f.descricao}
+          onChange={set("descricao")}
+        />
+      </div>
+      <div className="fg">
+        <label className="fl" htmlFor="proto-prioridade">Prioridade</label>
+        <select
+          id="proto-prioridade"
+          className="fs"
+          value={f.prioridade}
+          onChange={(e) => {
+            const prioridade = e.target.value;
+            setF((prev) => ({
+              ...prev,
+              prioridade,
+              critico: prioridade === "critica" ? true : prev.critico,
+            }));
+          }}
+        >
+          <option value="baixa">Baixa</option>
+          <option value="normal">Normal</option>
+          <option value="alta">Alta</option>
+          <option value="critica">Crítica (exige aprovação para encerrar)</option>
+        </select>
+      </div>
       <label className="role-permission" style={{ paddingTop: 2 }}>
         <input
           type="checkbox"
