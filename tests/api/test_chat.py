@@ -1,3 +1,4 @@
+import base64
 import uuid
 
 import pytest
@@ -280,3 +281,114 @@ def test_converter_mensagens_chat_em_protocolo(client, auth):
     hist = hist_res.json()
     created_evt = next(h for h in hist if h["event"] == "created")
     assert created_evt["details"]["origem_chat_conversation_id"] == conv_id
+
+
+def test_chat_anexos_validacao_download_isolamento_e_emojis(client, auth):
+    ana, _, h_ana = _criar_usuario_e_logar(
+        client, auth, nome="Ana AnexoChat", papel="operator", departamento_chave="ti"
+    )
+    beto, _, h_beto = _criar_usuario_e_logar(
+        client, auth, nome="Beto AnexoChat", papel="operator", departamento_chave="financeiro"
+    )
+    estranho, _, h_estranho = _criar_usuario_e_logar(
+        client, auth, nome="Estranho AnexoChat", papel="operator", departamento_chave="rh"
+    )
+
+    conv = client.post(f"/chat/direct/{beto['id']}", headers=h_ana).json()
+    conv_id = conv["id"]
+
+    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"
+    txt_bytes = "Resumo da folha 🚀✅\nLinha 2".encode("utf-8")
+
+    # 1. Envia mensagem apenas com anexos (sem texto) + PDF e TXT
+    res = client.post(
+        f"/chat/conversations/{conv_id}/messages",
+        json={
+            "content": "",
+            "anexos": [
+                {
+                    "nome_arquivo": "comprovante_2026.pdf",
+                    "content_type": "application/pdf",
+                    "conteudo_base64": base64.b64encode(pdf_bytes).decode(),
+                },
+                {
+                    "nome_arquivo": "notas.txt",
+                    "content_type": "text/plain",
+                    "conteudo_base64": base64.b64encode(txt_bytes).decode(),
+                },
+            ],
+        },
+        headers=h_ana,
+    )
+    assert res.status_code == 201, res.text
+    msg = res.json()
+    assert msg["content"] == ""
+    assert len(msg["anexos"]) == 2
+    pdf_att = next(a for a in msg["anexos"] if a["content_type"] == "application/pdf")
+    txt_att = next(a for a in msg["anexos"] if a["content_type"] == "text/plain")
+
+    # 2. Participante baixa PDF inline (preview) e TXT sempre como attachment (segurança)
+    dl_pdf = client.get(
+        f"/chat/conversations/{conv_id}/attachments/{pdf_att['id']}",
+        headers=h_beto,
+    )
+    assert dl_pdf.status_code == 200
+    assert dl_pdf.content == pdf_bytes
+    assert dl_pdf.headers["x-content-type-options"] == "nosniff"
+    assert dl_pdf.headers["content-disposition"].startswith("inline;")
+
+    dl_txt = client.get(
+        f"/chat/conversations/{conv_id}/attachments/{txt_att['id']}",
+        headers=h_beto,
+    )
+    assert dl_txt.status_code == 200
+    assert dl_txt.content == txt_bytes
+    assert dl_txt.headers["content-disposition"].startswith("attachment;")
+
+    # 3. Não participante não pode baixar anexo (anti-IDOR)
+    assert client.get(
+        f"/chat/conversations/{conv_id}/attachments/{pdf_att['id']}",
+        headers=h_estranho,
+    ).status_code == 404
+
+    # 4. Rejeita HTML/SVG e magic bytes falsificados
+    fake_pdf = client.post(
+        f"/chat/conversations/{conv_id}/messages",
+        json={
+            "content": "arquivo falso",
+            "anexos": [{
+                "nome_arquivo": "evil.pdf",
+                "content_type": "application/pdf",
+                "conteudo_base64": base64.b64encode(b"<script>alert(1)</script>").decode(),
+            }],
+        },
+        headers=h_ana,
+    )
+    assert fake_pdf.status_code == 400
+
+    html_att = client.post(
+        f"/chat/conversations/{conv_id}/messages",
+        json={
+            "content": "",
+            "anexos": [{
+                "nome_arquivo": "page.html",
+                "content_type": "text/html",
+                "conteudo_base64": base64.b64encode(b"<html></html>").decode(),
+            }],
+        },
+        headers=h_ana,
+    )
+    assert html_att.status_code == 400
+
+    # 5. Mensagem com emojis persiste e aparece no histórico e na lista de conversas
+    emoji_msg = client.post(
+        f"/chat/conversations/{conv_id}/messages",
+        json={"content": "Perfeito! Obrigado 🙏🚀🎉"},
+        headers=h_beto,
+    )
+    assert emoji_msg.status_code == 201, emoji_msg.text
+    assert emoji_msg.json()["content"] == "Perfeito! Obrigado 🙏🚀🎉"
+
+    hist_msgs = client.get(f"/chat/conversations/{conv_id}/messages", headers=h_ana).json()["items"]
+    assert len(hist_msgs[0]["anexos"]) == 2
+    assert hist_msgs[-1]["content"] == "Perfeito! Obrigado 🙏🚀🎉"

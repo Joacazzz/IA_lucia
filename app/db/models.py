@@ -449,3 +449,31 @@ class DirectMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     converted_protocol_numero: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class DirectMessageAttachment(Base):
+    __tablename__ = "direct_message_attachments"
+    __table_args__ = (
+        Index("ix_dm_anexos_conv_msg", "conversation_id", "message_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("chat_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    message_id: Mapped[int] = mapped_column(
+        ForeignKey("direct_messages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    nome_arquivo: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    tamanho_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    conteudo: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    criado_por_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    criado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)

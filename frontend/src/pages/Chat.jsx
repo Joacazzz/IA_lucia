@@ -10,6 +10,202 @@ const ONLINE_BADGE = {
   OFFLINE: { cls: "b-gray", label: "OFFLINE" },
 };
 
+const MAX_CHAT_FILES = 5;
+const MAX_CHAT_FILE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_CHAT_MIME = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+  "image/gif",
+  "text/plain",
+  "text/csv",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+]);
+const EXT_TO_MIME = {
+  pdf: "application/pdf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  txt: "text/plain",
+  csv: "text/csv",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+const PREVIEWABLE_MIME = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
+
+const EMOJI_CATEGORIES = [
+  {
+    id: "frequentes",
+    icon: "⭐",
+    label: "Frequentes",
+    items: [
+      { e: "👍", k: "ok joinha positivo legal sim" },
+      { e: "❤️", k: "coracao amor obrigado" },
+      { e: "😂", k: "risada rindo haha" },
+      { e: "😊", k: "sorriso feliz alegre" },
+      { e: "🙏", k: "obrigado por favor gratidao" },
+      { e: "👏", k: "palmas parabens" },
+      { e: "🔥", k: "fogo top urgente" },
+      { e: "🎉", k: "festa comemoracao parabens" },
+      { e: "✅", k: "feito concluido check certo" },
+      { e: "👀", k: "olhando ver verificar" },
+      { e: "🚀", k: "foguete rapido lancar" },
+      { e: "💡", k: "ideia dica solucao" },
+      { e: "⚡", k: "rapido raio urgente" },
+      { e: "🤝", k: "acordo combinado parceria" },
+      { e: "👌", k: "perfeito ok certo" },
+      { e: "😅", k: "alivio ops suor" },
+    ],
+  },
+  {
+    id: "expressoes",
+    icon: "😀",
+    label: "Expressões",
+    items: [
+      { e: "😀", k: "sorriso feliz" },
+      { e: "😃", k: "alegre sorriso" },
+      { e: "😄", k: "sorriso contente" },
+      { e: "😁", k: "feliz sorriso" },
+      { e: "😉", k: "piscada" },
+      { e: "😍", k: "apaixonado amei" },
+      { e: "🤩", k: "incrivel estrela" },
+      { e: "🤔", k: "pensando duvida" },
+      { e: "🤨", k: "estranho duvida" },
+      { e: "😐", k: "neutro serio" },
+      { e: "🙄", k: "revirar olhos" },
+      { e: "😮", k: "surpreso uau" },
+      { e: "😢", k: "triste chorando" },
+      { e: "😭", k: "chorando muito" },
+      { e: "😤", k: "bravo frustrado" },
+      { e: "🤯", k: "mente explodindo uau" },
+      { e: "🥳", k: "festa aniversario" },
+      { e: "😎", k: "legal oculos" },
+      { e: "🤓", k: "nerd estudo tecnico" },
+      { e: "😴", k: "sono cansado" },
+    ],
+  },
+  {
+    id: "gestos",
+    icon: "👋",
+    label: "Gestos",
+    items: [
+      { e: "👋", k: "oi ola tchau aceno" },
+      { e: "👍", k: "ok sim joinha" },
+      { e: "👎", k: "nao negativo" },
+      { e: "👏", k: "palmas parabens" },
+      { e: "🙌", k: "comemorar viva" },
+      { e: "🙏", k: "obrigado por favor" },
+      { e: "🤝", k: "combinado acordo" },
+      { e: "💪", k: "forca vamos" },
+      { e: "✌️", k: "paz vitoria" },
+      { e: "🤞", k: "dedos cruzados sorte" },
+      { e: "👉", k: "apontar aqui" },
+      { e: "☝️", k: "atencao ponto" },
+    ],
+  },
+  {
+    id: "trabalho",
+    icon: "💼",
+    label: "Trabalho",
+    items: [
+      { e: "📋", k: "protocolo lista checklist" },
+      { e: "📄", k: "documento pdf arquivo" },
+      { e: "📎", k: "anexo clipe arquivo" },
+      { e: "📁", k: "pasta arquivo" },
+      { e: "📊", k: "grafico relatorio planilha" },
+      { e: "📈", k: "crescimento meta alta" },
+      { e: "💻", k: "computador ti sistema" },
+      { e: "📧", k: "email mensagem" },
+      { e: "📞", k: "telefone ramal ligacao" },
+      { e: "📅", k: "calendario reuniao prazo" },
+      { e: "⏰", k: "relogio sla prazo horario" },
+      { e: "☕", k: "cafe pausa intervalo" },
+      { e: "🏢", k: "escritorio setor empresa" },
+      { e: "🛠️", k: "suporte manutencao ajuste" },
+      { e: "🔐", k: "seguranca senha acesso" },
+      { e: "📌", k: "fixar importante lembrete" },
+    ],
+  },
+  {
+    id: "status",
+    icon: "✅",
+    label: "Status",
+    items: [
+      { e: "✅", k: "ok concluido resolvido" },
+      { e: "❌", k: "erro cancelado nao" },
+      { e: "⚠️", k: "alerta aviso atencao" },
+      { e: "🚨", k: "critico urgente emergencia" },
+      { e: "⏳", k: "aguardando pendente tempo" },
+      { e: "🔄", k: "atualizando andamento" },
+      { e: "🟢", k: "online disponivel verde" },
+      { e: "🟡", k: "ocupado atencao amarelo" },
+      { e: "🔴", k: "offline critico vermelho" },
+      { e: "❓", k: "duvida pergunta" },
+      { e: "❗", k: "importante atencao" },
+      { e: "💬", k: "chat conversa comentario" },
+    ],
+  },
+];
+
+function fmtBytes(bytes) {
+  if (!bytes && bytes !== 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function fileIcon(contentType = "") {
+  if (contentType.startsWith("image/")) return "🖼️";
+  if (contentType === "application/pdf") return "📄";
+  if (contentType.includes("spreadsheet") || contentType === "text/csv") return "📊";
+  if (contentType.includes("wordprocessing") || contentType === "text/plain") return "📝";
+  if (contentType.includes("presentation")) return "📽️";
+  return "📎";
+}
+
+function resolveFileMime(file) {
+  const raw = (file.type || "").split(";")[0].trim().toLowerCase();
+  if (raw && ALLOWED_CHAT_MIME.has(raw)) return raw === "image/jpg" ? "image/jpeg" : raw;
+  const ext = (file.name || "").split(".").pop()?.toLowerCase() || "";
+  return EXT_TO_MIME[ext] || raw;
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const idx = result.indexOf(",");
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error(`Não foi possível ler o arquivo "${file.name}".`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function summarizeLastMessage(msg, myId) {
+  if (!msg) return "";
+  const prefix = msg.sender_user_id === myId ? "Você: " : "";
+  if (msg.content) return `${prefix}${msg.content}`;
+  const count = msg.anexos?.length || 0;
+  if (count === 1) return `${prefix}📎 ${msg.anexos[0].nome_arquivo}`;
+  if (count > 1) return `${prefix}📎 ${count} arquivos anexados`;
+  return `${prefix}Mensagem`;
+}
+
 function fmtTime(iso) {
   if (!iso) return "";
   try {
@@ -45,12 +241,20 @@ export default function Chat({
   const [hasMore, setHasMore] = useState(false);
   const [nextBefore, setNextBefore] = useState(null);
   const [draft, setDraft] = useState("");
+  const [pendingFiles, setPendingFiles] = useState([]);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [emojiTab, setEmojiTab] = useState("frequentes");
+  const [emojiQuery, setEmojiQuery] = useState("");
+  const [previewAttachment, setPreviewAttachment] = useState(null);
   const [sending, setSending] = useState(false);
 
   const [selectedMsgIds, setSelectedMsgIds] = useState([]);
   const [groupModal, setGroupModal] = useState(false);
   const [convertModal, setConvertModal] = useState(null);
   const bottomRef = useRef(null);
+  const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const emojiWrapRef = useRef(null);
 
   const loadConversations = useCallback(() => {
     api.get("/chat/conversations")
@@ -88,6 +292,30 @@ export default function Chat({
     [conversations, activeConvId],
   );
 
+  // Fecha popover de emojis ao clicar fora ou pressionar Escape
+  useEffect(() => {
+    if (!emojiOpen) return;
+    function onDocMouseDown(e) {
+      if (emojiWrapRef.current && !emojiWrapRef.current.contains(e.target)) {
+        setEmojiOpen(false);
+      }
+    }
+    function onDocKeyDown(e) {
+      if (e.key === "Escape") setEmojiOpen(false);
+    }
+    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("keydown", onDocKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("keydown", onDocKeyDown);
+    };
+  }, [emojiOpen]);
+
+  // Limpa object URL do preview ao desmontar
+  useEffect(() => () => {
+    if (previewAttachment?.url) URL.revokeObjectURL(previewAttachment.url);
+  }, [previewAttachment]);
+
   // Carrega mensagens ao trocar de conversa ativa
   useEffect(() => {
     if (!activeConvId) {
@@ -95,11 +323,15 @@ export default function Chat({
       setHasMore(false);
       setNextBefore(null);
       setSelectedMsgIds([]);
+      setPendingFiles([]);
+      setEmojiOpen(false);
       return;
     }
     const ctrl = new AbortController();
     setLoadingMsgs(true);
     setSelectedMsgIds([]);
+    setPendingFiles([]);
+    setEmojiOpen(false);
     api.get(`/chat/conversations/${activeConvId}/messages?limit=50`, { signal: ctrl.signal })
       .then((page) => {
         setMessages(page.items || []);
@@ -228,28 +460,142 @@ export default function Chat({
     }
   }
 
+  async function adicionarArquivos(fileList) {
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return;
+    const remaining = MAX_CHAT_FILES - pendingFiles.length;
+    if (remaining <= 0) {
+      toast(`Você pode anexar até ${MAX_CHAT_FILES} arquivos por mensagem.`, "error");
+      return;
+    }
+    const chosen = incoming.slice(0, remaining);
+    if (incoming.length > remaining) {
+      toast(`Limite de ${MAX_CHAT_FILES} anexos por mensagem. Alguns arquivos foram ignorados.`, "info");
+    }
+
+    const added = [];
+    for (const file of chosen) {
+      const mime = resolveFileMime(file);
+      if (!ALLOWED_CHAT_MIME.has(mime)) {
+        toast(`"${file.name}": formato não suportado (use PDF, imagens, TXT, CSV, DOCX, XLSX ou PPTX).`, "error");
+        continue;
+      }
+      if (file.size === 0) {
+        toast(`"${file.name}" está vazio.`, "error");
+        continue;
+      }
+      if (file.size > MAX_CHAT_FILE_BYTES) {
+        toast(`"${file.name}" excede o limite de 5 MB.`, "error");
+        continue;
+      }
+      try {
+        const conteudo_base64 = await fileToBase64(file);
+        added.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          nome_arquivo: file.name || `arquivo.${mime.split("/")[1] || "bin"}`,
+          content_type: mime,
+          tamanho_bytes: file.size,
+          conteudo_base64,
+        });
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+    if (added.length > 0) {
+      setPendingFiles((prev) => [...prev, ...added].slice(0, MAX_CHAT_FILES));
+    }
+  }
+
+  function removerArquivoPendente(id) {
+    setPendingFiles((prev) => prev.filter((item) => item.id !== id));
+  }
+
+  function inserirEmoji(emoji) {
+    const el = inputRef.current;
+    if (!el) {
+      setDraft((prev) => prev + emoji);
+      return;
+    }
+    const start = el.selectionStart ?? draft.length;
+    const end = el.selectionEnd ?? draft.length;
+    const next = draft.slice(0, start) + emoji + draft.slice(end);
+    setDraft(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + emoji.length;
+      el.setSelectionRange(pos, pos);
+    });
+  }
+
+  async function abrirAnexo(anexo, download = false) {
+    if (!activeConvId) return;
+    try {
+      const canPreview = !download && PREVIEWABLE_MIME.has(anexo.content_type);
+      const urlPath = `/chat/conversations/${activeConvId}/attachments/${anexo.id}${canPreview ? "" : "?download=true"}`;
+      const blob = await api.blob(urlPath);
+      const objectUrl = URL.createObjectURL(blob);
+      if (canPreview) {
+        setPreviewAttachment((prev) => {
+          if (prev?.url) URL.revokeObjectURL(prev.url);
+          return { ...anexo, url: objectUrl };
+        });
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = objectUrl;
+      a.download = anexo.nome_arquivo || "anexo";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    } catch (error) {
+      toast(error.message || "Não foi possível abrir o anexo.", "error");
+    }
+  }
+
+  function fecharPreview() {
+    setPreviewAttachment((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  }
+
   async function enviarMensagem(event) {
     event?.preventDefault();
     const content = draft.trim();
-    if (!content || !activeConvId || sending) return;
-    setDraft("");
+    const filesToSend = pendingFiles;
+    if ((!content && filesToSend.length === 0) || !activeConvId || sending) return;
 
-    // Tenta envio instantâneo via WebSocket; se offline, usa fallback REST
-    const sentViaWs = wsSend?.({
-      type: "dm_send",
-      conversation_id: activeConvId,
-      content,
-    });
-    if (sentViaWs) return;
+    // Se houver anexos, envia via REST (que salva os arquivos e faz broadcast via WebSocket).
+    if (filesToSend.length === 0) {
+      setDraft("");
+      setEmojiOpen(false);
+      const sentViaWs = wsSend?.({
+        type: "dm_send",
+        conversation_id: activeConvId,
+        content,
+      });
+      if (sentViaWs) return;
+    }
 
     setSending(true);
+    setEmojiOpen(false);
     try {
-      const msg = await api.post(`/chat/conversations/${activeConvId}/messages`, { content });
+      const msg = await api.post(`/chat/conversations/${activeConvId}/messages`, {
+        content,
+        anexos: filesToSend.map((f) => ({
+          nome_arquivo: f.nome_arquivo,
+          content_type: f.content_type,
+          conteudo_base64: f.conteudo_base64,
+        })),
+      });
+      setDraft("");
+      setPendingFiles([]);
       setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
       requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }));
       loadConversations();
     } catch (error) {
-      setDraft(content);
+      if (filesToSend.length === 0) setDraft(content);
       toast(error.message, "error");
     } finally {
       setSending(false);
@@ -274,7 +620,14 @@ export default function Chat({
     const defaultOrigin = user?.departamento_chave || "";
     const suggestedDest = other?.sector_key && other.sector_key !== defaultOrigin ? other.sector_key : "";
 
-    const lines = chosen.map((m) => `- ${m.sender_nome} (${fmtTime(m.created_at)}): ${m.content}`);
+    const lines = chosen.map((m) => {
+      const parts = [];
+      if (m.content) parts.push(m.content);
+      if (m.anexos?.length) {
+        parts.push(`[Anexos: ${m.anexos.map((a) => a.nome_arquivo).join(", ")}]`);
+      }
+      return `- ${m.sender_nome} (${fmtTime(m.created_at)}): ${parts.join(" ")}`;
+    });
     const prefilledDesc = [
       `Demanda originada no Chat (${activeConv.display_name}):`,
       ...lines,
@@ -404,7 +757,7 @@ export default function Chat({
                         <div className="chat-list-bottom">
                           <span className="chat-list-sub">
                             {conv.last_message
-                              ? `${conv.last_message.sender_user_id === user?.id ? "Você: " : ""}${conv.last_message.content}`
+                              ? summarizeLastMessage(conv.last_message, user?.id)
                               : (conv.type === "GROUP" ? `${conv.participants.length} participantes` : (other?.sector || "Sem mensagens"))}
                           </span>
                           {conv.unread_count > 0 && (
@@ -575,7 +928,47 @@ export default function Chat({
                           <strong>{mine ? "Você" : msg.sender_nome}</strong>
                           <span>{fmtDate(msg.created_at)}</span>
                         </div>
-                        <div className="chat-bubble-body">{msg.content}</div>
+                        {msg.content && (
+                          <div className="chat-bubble-body">{msg.content}</div>
+                        )}
+                        {msg.anexos?.length > 0 && (
+                          <div className="chat-msg-attachments">
+                            {msg.anexos.map((anexo) => {
+                              const canPreview = PREVIEWABLE_MIME.has(anexo.content_type);
+                              return (
+                                <div key={anexo.id} className="chat-att-card">
+                                  <span className="chat-att-icon" aria-hidden="true">
+                                    {fileIcon(anexo.content_type)}
+                                  </span>
+                                  <div className="chat-att-info">
+                                    <strong className="chat-att-name" title={anexo.nome_arquivo}>
+                                      {anexo.nome_arquivo}
+                                    </strong>
+                                    <span className="chat-att-meta">{fmtBytes(anexo.tamanho_bytes)}</span>
+                                  </div>
+                                  <div className="chat-att-actions">
+                                    {canPreview && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost btn-sm"
+                                        onClick={() => abrirAnexo(anexo, false)}
+                                      >
+                                        Ver
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
+                                      onClick={() => abrirAnexo(anexo, true)}
+                                    >
+                                      Baixar
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                         <div className="chat-bubble-foot">
                           {msg.converted_protocol_numero ? (
                             <button
@@ -604,29 +997,106 @@ export default function Chat({
               <div ref={bottomRef} />
             </div>
 
-            <form className="chat-composer" onSubmit={enviarMensagem}>
-              <textarea
-                className="ft chat-composer-input"
-                rows={2}
-                maxLength={4000}
-                placeholder={`Mensagem para ${activeConv.display_name}… (Enter envia, Shift+Enter quebra linha)`}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    enviarMensagem();
-                  }
-                }}
-              />
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={sending || !draft.trim()}
-              >
-                {sending ? "…" : "Enviar"}
-              </button>
-            </form>
+            <div className="chat-composer-wrap">
+              {pendingFiles.length > 0 && (
+                <div className="chat-pending-files">
+                  {pendingFiles.map((file) => (
+                    <div key={file.id} className="chat-pending-chip">
+                      <span aria-hidden="true">{fileIcon(file.content_type)}</span>
+                      <span className="chat-pending-name" title={file.nome_arquivo}>
+                        {file.nome_arquivo}
+                      </span>
+                      <span className="chat-pending-size">{fmtBytes(file.tamanho_bytes)}</span>
+                      <button
+                        type="button"
+                        className="chat-pending-rm"
+                        aria-label={`Remover ${file.nome_arquivo}`}
+                        onClick={() => removerArquivoPendente(file.id)}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <form className="chat-composer" onSubmit={enviarMensagem}>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  hidden
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.txt,.csv,.docx,.xlsx,.pptx,application/pdf,image/png,image/jpeg,image/webp,image/gif,text/plain,text/csv"
+                  onChange={(e) => {
+                    adicionarArquivos(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+                <div className="chat-composer-tools">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm chat-tool-btn"
+                    title="Anexar arquivo (PDF, imagem, TXT, CSV, DOCX, XLSX, PPTX — até 5 MB)"
+                    aria-label="Anexar arquivo"
+                    disabled={sending || pendingFiles.length >= MAX_CHAT_FILES}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    📎
+                  </button>
+                  <div className="chat-emoji-wrap" ref={emojiWrapRef}>
+                    <button
+                      type="button"
+                      className={`btn btn-ghost btn-sm chat-tool-btn ${emojiOpen ? "active" : ""}`}
+                      title="Inserir emoji"
+                      aria-label="Inserir emoji"
+                      aria-expanded={emojiOpen}
+                      onClick={() => setEmojiOpen((open) => !open)}
+                    >
+                      😊
+                    </button>
+                    {emojiOpen && (
+                      <EmojiPickerPopover
+                        activeTab={emojiTab}
+                        query={emojiQuery}
+                        onTabChange={setEmojiTab}
+                        onQueryChange={setEmojiQuery}
+                        onSelect={inserirEmoji}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <textarea
+                  ref={inputRef}
+                  className="ft chat-composer-input"
+                  rows={2}
+                  maxLength={4000}
+                  placeholder={`Mensagem para ${activeConv.display_name}… (Enter envia, Shift+Enter quebra linha, Ctrl+V cola imagem)`}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onPaste={(e) => {
+                    const files = Array.from(e.clipboardData?.files || []);
+                    if (files.length > 0) {
+                      e.preventDefault();
+                      adicionarArquivos(files);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      enviarMensagem();
+                    }
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={sending || (!draft.trim() && pendingFiles.length === 0)}
+                >
+                  {sending ? "…" : "Enviar"}
+                </button>
+              </form>
+            </div>
           </>
         )}
       </section>
@@ -658,6 +1128,118 @@ export default function Chat({
           }}
         />
       )}
+
+      {previewAttachment && (
+        <Modal
+          title={previewAttachment.nome_arquivo}
+          wide
+          onClose={fecharPreview}
+          footer={<>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => abrirAnexo(previewAttachment, true)}
+            >
+              Baixar arquivo
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={fecharPreview}>
+              Fechar
+            </button>
+          </>}
+        >
+          {previewAttachment.content_type === "application/pdf" ? (
+            <iframe
+              className="attachment-preview-pdf"
+              src={previewAttachment.url}
+              title={previewAttachment.nome_arquivo}
+            />
+          ) : (
+            <div className="attachment-preview-img-wrap">
+              <img
+                className="attachment-preview-img"
+                src={previewAttachment.url}
+                alt={previewAttachment.nome_arquivo}
+              />
+            </div>
+          )}
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function EmojiPickerPopover({ activeTab, query, onTabChange, onQueryChange, onSelect }) {
+  const normalized = query
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+
+  const items = useMemo(() => {
+    if (normalized) {
+      const seen = new Set();
+      const matched = [];
+      for (const cat of EMOJI_CATEGORIES) {
+        for (const item of cat.items) {
+          if (seen.has(item.e)) continue;
+          if (item.k.includes(normalized) || item.e.includes(normalized)) {
+            seen.add(item.e);
+            matched.push(item);
+          }
+        }
+      }
+      return matched;
+    }
+    const cat = EMOJI_CATEGORIES.find((c) => c.id === activeTab) || EMOJI_CATEGORIES[0];
+    return cat.items;
+  }, [activeTab, normalized]);
+
+  return (
+    <div className="emoji-popover" role="dialog" aria-label="Seletor de emojis">
+      <div className="emoji-search-wrap">
+        <input
+          type="search"
+          className="input emoji-search-input"
+          placeholder="Buscar emoji (ex.: ok, fogo, cafe…)"
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          autoFocus
+        />
+      </div>
+      {!normalized && (
+        <div className="emoji-tabs" role="tablist">
+          {EMOJI_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === cat.id}
+              className={`emoji-tab ${activeTab === cat.id ? "active" : ""}`}
+              title={cat.label}
+              onClick={() => onTabChange(cat.id)}
+            >
+              {cat.icon}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="emoji-grid">
+        {items.length === 0 ? (
+          <div className="emoji-empty">Nenhum emoji encontrado.</div>
+        ) : (
+          items.map((item, idx) => (
+            <button
+              key={`${item.e}-${idx}`}
+              type="button"
+              className="emoji-btn"
+              title={item.k.split(" ")[0]}
+              onClick={() => onSelect(item.e)}
+            >
+              {item.e}
+            </button>
+          ))
+        )}
+      </div>
     </div>
   );
 }

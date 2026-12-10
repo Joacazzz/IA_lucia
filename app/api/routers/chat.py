@@ -1,11 +1,17 @@
-"""Chat interno de mensagens diretas (1:1), grupos rápidos e conversão em protocolo."""
+"""Chat interno de mensagens diretas (1:1), grupos rápidos, anexos e conversão em protocolo."""
+import base64
+import binascii
 import datetime as dt
+from pathlib import Path
+import re
 from typing import Optional
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import defer
 
 from ...core.access import protocol_departments
 from ...core.config import settings
@@ -19,11 +25,14 @@ from ...db.models import (
     ChatParticipant,
     Department,
     DirectMessage,
+    DirectMessageAttachment,
     Protocol,
     Role,
     User,
 )
 from ...schemas import (
+    ChatAttachmentIn,
+    ChatAttachmentOut,
     ChatContactOut,
     ChatConversationOut,
     ChatConvertProtocolIn,
@@ -38,6 +47,118 @@ from ...services.realtime import manager
 router = APIRouter(prefix="/chat", tags=["Chat Interno"])
 _TZ = ZoneInfo(settings.TIMEZONE)
 _BUSY_PRESENCE = frozenset({"em_reuniao", "ausente", "volto_ja", "horario_almoco"})
+_MAX_CHAT_ATTACHMENT_BYTES = 5 * 1024 * 1024  # 5 MB por arquivo
+_ALLOWED_CHAT_ATTACHMENT_TYPES = {
+    "application/pdf": ".pdf",
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "text/plain": ".txt",
+    "text/csv": ".csv",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+}
+_INLINE_PREVIEW_TYPES = frozenset({
+    "application/pdf",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+})
+_OOXML_TYPES = frozenset({
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+})
+
+
+def _sanitize_chat_filename(raw_name: str, default_ext: str) -> str:
+    name = Path(raw_name or "").name
+    name = re.sub(r'[\x00-\x1f"\\/:*?<>|]+', "_", name).strip(". ")
+    if not name:
+        return f"anexo{default_ext}"
+    return name[:200]
+
+
+def _validate_chat_magic_bytes(content_type: str, data: bytes) -> bool:
+    if content_type == "application/pdf":
+        return data.startswith(b"%PDF-")
+    if content_type == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type in {"image/jpeg", "image/jpg"}:
+        return data.startswith(b"\xff\xd8\xff")
+    if content_type == "image/webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    if content_type == "image/gif":
+        return data.startswith((b"GIF87a", b"GIF89a"))
+    if content_type in _OOXML_TYPES:
+        return data.startswith(b"PK\x03\x04")
+    if content_type in {"text/plain", "text/csv"}:
+        if b"\x00" in data[:8192]:
+            return False
+        try:
+            data[:65536].decode("utf-8")
+            return True
+        except UnicodeDecodeError:
+            return False
+    return False
+
+
+def _decode_chat_attachment(anexo: ChatAttachmentIn) -> tuple[str, str, bytes]:
+    ctype = (anexo.content_type or "").split(";")[0].strip().lower()
+    if ctype == "image/jpg":
+        ctype = "image/jpeg"
+    if ctype not in _ALLOWED_CHAT_ATTACHMENT_TYPES:
+        raise HTTPException(
+            400,
+            "Tipo de arquivo não permitido no chat. Envie PDF, imagens (PNG, JPG, WebP, GIF), TXT, CSV ou documentos Office (DOCX, XLSX, PPTX).",
+        )
+    raw_b64 = anexo.conteudo_base64.strip()
+    if "," in raw_b64 and raw_b64.lower().startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[1]
+    try:
+        data = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(400, "Conteúdo do anexo inválido (base64 corrompido).") from exc
+    if not data:
+        raise HTTPException(400, "O arquivo anexado está vazio.")
+    if len(data) > _MAX_CHAT_ATTACHMENT_BYTES:
+        raise HTTPException(400, "Cada arquivo pode ter no máximo 5 MB.")
+    if not _validate_chat_magic_bytes(ctype, data):
+        raise HTTPException(
+            400,
+            "O conteúdo do arquivo não corresponde ao formato informado.",
+        )
+    filename = _sanitize_chat_filename(anexo.nome_arquivo, _ALLOWED_CHAT_ATTACHMENT_TYPES[ctype])
+    return filename, ctype, data
+
+
+def _load_attachments_by_message(db, message_ids: list[int]) -> dict[int, list[ChatAttachmentOut]]:
+    if not message_ids:
+        return {}
+    rows = list(db.scalars(
+        select(DirectMessageAttachment)
+        .options(defer(DirectMessageAttachment.conteudo))
+        .where(DirectMessageAttachment.message_id.in_(message_ids))
+        .order_by(DirectMessageAttachment.id.asc())
+    ))
+    grouped: dict[int, list[ChatAttachmentOut]] = {}
+    for item in rows:
+        grouped.setdefault(item.message_id, []).append(ChatAttachmentOut.model_validate(item))
+    return grouped
+
+
+def _serialize_message(
+    msg: DirectMessage,
+    anexos: list[ChatAttachmentOut] | None = None,
+) -> DirectMessageOut:
+    out = DirectMessageOut.model_validate(msg)
+    if anexos is not None:
+        out.anexos = anexos
+    return out
 
 
 def _tenant(user: dict) -> str:
@@ -135,13 +256,18 @@ def _hydrate_conversation(
         other = next((c for c in contacts if c.id != current_user_id), None)
         display_name = other.name if other else "Conversa direta"
 
+    last_msg_out = None
+    if last_msg:
+        last_anexos = _load_attachments_by_message(db, [last_msg.id]).get(last_msg.id, [])
+        last_msg_out = _serialize_message(last_msg, last_anexos)
+
     return ChatConversationOut(
         id=conv.id,
         type=conv.type,
         name=conv.name,
         display_name=display_name,
         participants=contacts,
-        last_message=DirectMessageOut.model_validate(last_msg) if last_msg else None,
+        last_message=last_msg_out,
         last_message_at=conv.last_message_at,
         unread_count=unread_count,
     )
@@ -153,11 +279,13 @@ def persist_direct_message(
     sender_user: dict,
     conversation_id: int,
     content: str,
-) -> tuple[DirectMessage, list[int]]:
-    """Valida participação, salva mensagem em direct_messages e retorna participantes."""
+    anexos: list[tuple[str, str, bytes]] | None = None,
+) -> tuple[DirectMessage, list[DirectMessageAttachment], list[int]]:
+    """Valida participação, salva mensagem e anexos em direct_messages e retorna participantes."""
     cleaned = (content or "").strip()
-    if not cleaned:
-        raise HTTPException(422, "A mensagem não pode estar vazia.")
+    decoded_anexos = anexos or []
+    if not cleaned and not decoded_anexos:
+        raise HTTPException(422, "Informe uma mensagem ou anexe ao menos um arquivo.")
     if len(cleaned) > 4000:
         raise HTTPException(422, "A mensagem excede o limite de 4000 caracteres.")
 
@@ -187,11 +315,30 @@ def persist_direct_message(
         created_at=agora,
     )
     db.add(msg)
+    db.flush()
+
+    saved_attachments: list[DirectMessageAttachment] = []
+    for filename, ctype, data in decoded_anexos:
+        att = DirectMessageAttachment(
+            conversation_id=conv.id,
+            message_id=msg.id,
+            nome_arquivo=filename,
+            content_type=ctype,
+            tamanho_bytes=len(data),
+            conteudo=data,
+            criado_por_user_id=sender_user["id"],
+            criado_em=agora,
+        )
+        db.add(att)
+        saved_attachments.append(att)
+
     conv.last_message_at = agora
     my_part.last_read_at = agora
     db.commit()
     db.refresh(msg)
-    return msg, [p.user_id for p in participants]
+    for att in saved_attachments:
+        db.refresh(att)
+    return msg, saved_attachments, [p.user_id for p in participants]
 
 
 @router.get("/contacts", response_model=list[ChatContactOut])
@@ -424,10 +571,63 @@ def listar_mensagens(
     has_more = len(rows) > limit
     page_rows = list(reversed(rows[:limit]))
     next_before = page_rows[0].id if has_more and page_rows else None
+    anexos_by_msg = _load_attachments_by_message(db, [item.id for item in page_rows])
     return ChatMessagePageOut(
-        items=[DirectMessageOut.model_validate(item) for item in page_rows],
+        items=[
+            _serialize_message(item, anexos_by_msg.get(item.id, []))
+            for item in page_rows
+        ],
         has_more=has_more,
         next_before=next_before,
+    )
+
+
+@router.get("/conversations/{conversation_id}/attachments/{attachment_id}")
+def baixar_anexo_chat(
+    conversation_id: int,
+    attachment_id: int,
+    download: bool = False,
+    db=Depends(get_db),
+    user: dict = Depends(require_permission("chat:internal_access")),
+):
+    tenant = _tenant(user)
+    participant = db.scalar(
+        select(ChatParticipant)
+        .join(ChatConversation, ChatConversation.id == ChatParticipant.conversation_id)
+        .where(
+            ChatConversation.id == conversation_id,
+            ChatConversation.tenant_key == tenant,
+            ChatParticipant.user_id == user["id"],
+        )
+    )
+    if not participant:
+        raise HTTPException(404, "Conversa não encontrada.")
+
+    anexo = db.scalar(
+        select(DirectMessageAttachment).where(
+            DirectMessageAttachment.id == attachment_id,
+            DirectMessageAttachment.conversation_id == conversation_id,
+        )
+    )
+    if not anexo:
+        raise HTTPException(404, "Anexo não encontrado.")
+
+    can_inline = anexo.content_type in _INLINE_PREVIEW_TYPES
+    disposition = "inline" if (not download and can_inline) else "attachment"
+    safe_name = _sanitize_chat_filename(anexo.nome_arquivo, "")
+    ascii_name = safe_name.encode("ascii", "ignore").decode("ascii").strip() or "anexo"
+    return Response(
+        content=anexo.conteudo,
+        media_type=anexo.content_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": (
+                f'{disposition}; filename="{ascii_name}"; '
+                f"filename*=UTF-8''{quote(safe_name, safe='')}"
+            ),
+            "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+            "Cache-Control": "private, max-age=300",
+        },
     )
 
 
@@ -443,13 +643,21 @@ def enviar_mensagem_rest(
     db=Depends(get_db),
     user: dict = Depends(require_permission("chat:internal_access")),
 ):
-    msg, participant_ids = persist_direct_message(
+    decoded_attachments = [
+        _decode_chat_attachment(anexo)
+        for anexo in body.anexos
+    ]
+    msg, saved_attachments, participant_ids = persist_direct_message(
         db,
         sender_user=user,
         conversation_id=conversation_id,
         content=body.content,
+        anexos=decoded_attachments,
     )
-    msg_out = DirectMessageOut.model_validate(msg)
+    msg_out = _serialize_message(
+        msg,
+        [ChatAttachmentOut.model_validate(item) for item in saved_attachments],
+    )
     background.add_task(
         manager.send_to_users,
         participant_ids,

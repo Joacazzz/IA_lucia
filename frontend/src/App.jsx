@@ -259,7 +259,12 @@ export default function App() {
         if (pageRef.current !== "chat") {
           setUnreadChat((count) => count + 1);
           playChatPing();
-          toast(`${ev.message.sender_nome}: ${ev.message.content.slice(0, 80)}`, "info");
+          const preview = ev.message.content
+            ? ev.message.content.slice(0, 80)
+            : (ev.message.anexos?.length === 1
+              ? `📎 ${ev.message.anexos[0].nome_arquivo}`
+              : `📎 ${ev.message.anexos?.length || 1} arquivo(s)`);
+          toast(`${ev.message.sender_nome}: ${preview}`, "info");
         }
       }
       return;

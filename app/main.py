@@ -1,6 +1,8 @@
 import asyncio
+from collections import deque
 import json
 import logging
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -21,6 +23,7 @@ from .api.routers import (
     usuarios,
 )
 from .core.config import settings
+from .core.middleware import MaxBodySizeMiddleware, SecurityHeadersMiddleware
 from .core.rbac import is_admin_or_master
 from .core.security import consume_ws_ticket, resolve_user
 from .db import database
@@ -54,16 +57,25 @@ async def lifespan(_: FastAPI):
                 pass
 
 
-app = FastAPI(title="API Sistema Lucía", version="2.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="API Sistema Lucía",
+    version="2.1.0",
+    lifespan=lifespan,
+    docs_url="/docs" if settings.ENABLE_API_DOCS else None,
+    redoc_url="/redoc" if settings.ENABLE_API_DOCS else None,
+    openapi_url="/openapi.json" if settings.ENABLE_API_DOCS else None,
+)
 
 app.add_middleware(GZipMiddleware, minimum_size=1024)  # listas JSON comprimem ~80%
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.origins,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
     expose_headers=["X-Total-Count"],
 )
+app.add_middleware(SecurityHeadersMiddleware, hsts=settings.ENABLE_HSTS)
+app.add_middleware(MaxBodySizeMiddleware, max_bytes=settings.MAX_REQUEST_BODY_BYTES)
 
 for r in (auth, departamentos, protocolos, usuarios, dashboard, roles, notificacoes, aprovacoes, memoria, chat):
     app.include_router(r.router)
@@ -112,9 +124,20 @@ async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
             is_online=True,
             tenant_key=tenant_key,
         )
+    msg_timestamps: deque[float] = deque()
     try:
         while True:
             raw_msg = await ws.receive_text()  # suporta "ping", "dm_send", "chat" e "contexto_curto"
+            if len(raw_msg.encode("utf-8")) > settings.WS_MAX_MESSAGE_BYTES:
+                await ws.send_json({"tipo": "erro", "mensagem": "Mensagem WebSocket excede o limite permitido."})
+                continue
+            now_mono = time.monotonic()
+            while msg_timestamps and now_mono - msg_timestamps[0] > 60.0:
+                msg_timestamps.popleft()
+            if len(msg_timestamps) >= settings.WS_MAX_MESSAGES_PER_MINUTE:
+                await ws.send_json({"tipo": "erro", "mensagem": "Limite de mensagens por minuto excedido."})
+                continue
+            msg_timestamps.append(now_mono)
             if raw_msg.startswith("{"):
                 try:
                     data = json.loads(raw_msg)
@@ -132,7 +155,7 @@ async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
                         continue
                     with database.SessionLocal() as ws_db:
                         try:
-                            saved_msg, participant_ids = chat.persist_direct_message(
+                            saved_msg, _, participant_ids = chat.persist_direct_message(
                                 ws_db,
                                 sender_user=resolved_user,
                                 conversation_id=conv_id,

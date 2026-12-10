@@ -662,6 +662,21 @@ class ChatContactOut(BaseModel):
     online_status: Literal["ONLINE", "OCUPADO", "OFFLINE"] = "OFFLINE"
 
 
+class ChatAttachmentIn(BaseModel):
+    nome_arquivo: str = Field(min_length=1, max_length=255)
+    content_type: str = Field(min_length=3, max_length=120)
+    conteudo_base64: str = Field(min_length=4, max_length=7_500_000)
+
+
+class ChatAttachmentOut(ORM):
+    id: int
+    message_id: int
+    nome_arquivo: str
+    content_type: str
+    tamanho_bytes: int
+    criado_em: UtcDateTime
+
+
 class DirectMessageOut(ORM):
     id: int
     conversation_id: int
@@ -670,6 +685,7 @@ class DirectMessageOut(ORM):
     content: str
     converted_protocol_numero: Optional[str] = None
     created_at: UtcDateTime
+    anexos: list[ChatAttachmentOut] = Field(default_factory=list)
 
 
 class ChatConversationOut(BaseModel):
@@ -699,11 +715,14 @@ class ChatGroupCreateIn(BaseModel):
 
 
 class ChatMessageIn(BaseModel):
-    content: str = Field(min_length=1, max_length=4000)
+    content: str = Field(default="", max_length=4000)
+    anexos: list[ChatAttachmentIn] = Field(default_factory=list, max_length=5)
 
     @field_validator("content", mode="before")
     @classmethod
     def strip_content(cls, value):
+        if value is None:
+            return ""
         return value.strip() if isinstance(value, str) else value
 
 
