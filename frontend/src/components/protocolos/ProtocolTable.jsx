@@ -25,13 +25,15 @@ export default function ProtocolTable({
       <tbody>
         {items.map((p) => {
           const closed = isProtocolClosed(p);
-          const late = !closed && p.sla_due_at && new Date(p.sla_due_at) < new Date();
+          const paused = !closed && Boolean(p.sla_paused_at);
+          const late = !closed && !paused && p.sla_due_at && new Date(p.sla_due_at) < new Date();
           return (
             <tr key={p.numero} className="protocol-row" onClick={() => onOpen(p)}>
               <td>
                 <div className="cell-primary">
                   <span className="mono">{p.numero}</span>
                   {p.critico && <span className="critical-tag">Crítico</span>}
+                  {!p.critico && p.prioridade === "alta" && <span className="trigger-pill">Alta</span>}
                   {p.arquivado && <span className="trigger-pill">Arquivado</span>}
                 </div>
                 <div className="protocol-desc-preview">{p.descricao || "Sem descrição"}</div>
@@ -56,7 +58,14 @@ export default function ProtocolTable({
                 <div>
                   {p.sla_due_at ? (
                     closed ? <span className="cell-sub">Encerrado</span> : (
-                      late
+                      paused ? (
+                        <span
+                          className="trigger-pill"
+                          title={`SLA pausado desde ${fmtDate(p.sla_paused_at)}`}
+                        >
+                          SLA pausado
+                        </span>
+                      ) : late
                         ? <span className="sla-late">{p.escalonado_em ? "Escalonado" : "Atrasado"}</span>
                         : <span>{fmtDate(p.sla_due_at)}</span>
                     )

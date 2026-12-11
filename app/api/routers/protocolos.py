@@ -17,7 +17,12 @@ from ...core.access import protocol_departments, protocol_filter
 from ...core.config import settings
 from ...core.rbac import is_admin_or_master
 from ...core.security import require_any_permission, require_permission
-from ...core.sla import calculate_sla_due_at, compute_department_sla_due_at, load_active_holidays
+from ...core.sla import (
+    calculate_sla_due_at,
+    compute_department_sla_due_at,
+    extend_sla_due_at,
+    load_active_holidays,
+)
 from ...core.workflow import (
     INTENT_RULES,
     STATUS_TO_WORKFLOW_STATE,
@@ -50,6 +55,7 @@ from ...schemas import (
     ProtocoloModeloUpdate,
     ProtocoloOut,
     ProtocoloTransicaoIn,
+    ProtocolPriority,
     ProtoUpdate,
     Status,
     UsuarioPublicoOut,
@@ -186,6 +192,11 @@ def listar(
     departamento: Optional[str] = None,
     status: Optional[Status] = None,
     workflow_state: Optional[WorkflowState] = None,
+    prioridade: Optional[ProtocolPriority] = None,
+    responsavel_id: Optional[int] = Query(None, ge=0, description="ID do responsável (0 para sem atribuição)"),
+    modelo_id: Optional[int] = Query(None, ge=1),
+    criado_de: Optional[dt.date] = None,
+    criado_ate: Optional[dt.date] = None,
     critico: Optional[bool] = None,
     arquivados: Literal["ativos", "arquivados", "todos"] = "ativos",
     priorizar_meu_setor: bool = True,
@@ -214,11 +225,35 @@ def listar(
         conditions.append(Protocol.status == status)
     if workflow_state:
         conditions.append(Protocol.workflow_state == workflow_state)
+    if prioridade:
+        conditions.append(Protocol.prioridade == prioridade)
+    if responsavel_id is not None:
+        if responsavel_id == 0:
+            conditions.append(Protocol.responsavel_user_id.is_(None))
+        else:
+            conditions.append(Protocol.responsavel_user_id == responsavel_id)
+    if modelo_id is not None:
+        conditions.append(Protocol.modelo_id == modelo_id)
+    if criado_de is not None:
+        inicio_utc = (
+            dt.datetime.combine(criado_de, dt.time.min, tzinfo=_TZ)
+            .astimezone(dt.timezone.utc)
+            .replace(tzinfo=None)
+        )
+        conditions.append(Protocol.criado_em >= inicio_utc)
+    if criado_ate is not None:
+        fim_exclusivo_utc = (
+            dt.datetime.combine(criado_ate + dt.timedelta(days=1), dt.time.min, tzinfo=_TZ)
+            .astimezone(dt.timezone.utc)
+            .replace(tzinfo=None)
+        )
+        conditions.append(Protocol.criado_em < fim_exclusivo_utc)
     if critico is not None:
         conditions.append(Protocol.critico.is_(critico))
     if atrasados:
         conditions.extend((
             Protocol.status.notin_(("Resolvido", "Cancelado")),
+            Protocol.sla_paused_at.is_(None),
             Protocol.sla_due_at.is_not(None),
             Protocol.sla_due_at < utcnow(),
         ))
@@ -403,24 +438,27 @@ def remover_modelo(
 
 @router.get("/responsaveis-disponiveis", response_model=list[UsuarioPublicoOut])
 def responsaveis_disponiveis(
-    departamento: str,
+    departamento: Optional[str] = None,
     db=Depends(get_db),
     _user: dict = Depends(require_any_permission("protocolos.update", "protocol:queue")),
 ):
-    if not is_admin_or_master(_user) and (
-        not _user.get("departamento_chave")
-        or departamento != _user["departamento_chave"]
-    ):
-        raise HTTPException(403, "Você só pode consultar usuários do seu setor.")
-    return list(db.scalars(
-        select(User)
-        .where(
-            User.ativo.is_(True),
-            User.tenant_key == (_user.get("tenant_key") or "default"),
-            User.departamento_chave == departamento,
-        )
-        .order_by(User.nome)
-    ))
+    conditions = [
+        User.ativo.is_(True),
+        User.tenant_key == (_user.get("tenant_key") or "default"),
+    ]
+    if departamento:
+        if not is_admin_or_master(_user) and (
+            not _user.get("departamento_chave")
+            or departamento != _user["departamento_chave"]
+        ):
+            raise HTTPException(403, "Você só pode consultar usuários do seu setor.")
+        conditions.append(User.departamento_chave == departamento)
+    elif not is_admin_or_master(_user):
+        user_dept = _user.get("departamento_chave")
+        if not user_dept:
+            return []
+        conditions.append(User.departamento_chave == user_dept)
+    return list(db.scalars(select(User).where(*conditions).order_by(User.nome)))
 
 
 @router.get("/{numero}", response_model=ProtocoloOut)
@@ -550,6 +588,11 @@ def criar(
     if prioridade_final == "critica":
         critico_final = True
 
+    decoded_attachments = [
+        _decode_and_validate_attachment(anexo)
+        for anexo in body.anexos
+    ]
+
     agora = utcnow()
     sla_due_at = None
     if sla_horas_final is not None:
@@ -585,23 +628,39 @@ def criar(
     db.add(p)
     db.flush()
     p.numero = f"{dt.datetime.now(_TZ):%Y%m%d}-{p.id:04d}"
-    _registrar_historico(
+    created_details = {
+        "status": "Aberto",
+        "workflow_state": "ABERTO",
+        "prioridade": prioridade_final,
+        "critico": critico_final,
+        "modelo": modelo.nome if modelo else None,
+        "origem": origem,
+        "destino": body.departamento_chave,
+        "proximo": proximo,
+    }
+    if decoded_attachments:
+        created_details["anexos"] = len(decoded_attachments)
+    created_history = _registrar_historico(
         db,
         p,
         _user,
         "created",
-        {
-            "status": "Aberto",
-            "workflow_state": "ABERTO",
-            "prioridade": prioridade_final,
-            "critico": critico_final,
-            "modelo": modelo.nome if modelo else None,
-            "origem": origem,
-            "destino": body.departamento_chave,
-            "proximo": proximo,
-        },
+        created_details,
         to_state="ABERTO",
     )
+    if decoded_attachments:
+        db.flush()
+        for filename, ctype, data in decoded_attachments:
+            db.add(ProtocolAttachment(
+                protocol_id=p.id,
+                history_id=created_history.id,
+                nome_arquivo=filename,
+                content_type=ctype,
+                tamanho_bytes=len(data),
+                conteudo=data,
+                criado_por_user_id=_user["id"],
+                criado_em=agora,
+            ))
     notify_department(
         db,
         departamento_chave=depto_destino.chave,
@@ -817,6 +876,8 @@ def atualizar(
             "responsavel_user_id": None,
             "responsavel_nome": None,
             "sla_horas": departamento_seguinte.sla_horas,
+            "sla_paused_at": None,
+            "sla_paused_seconds": 0,
             "sla_warning_sent_at": None,
             "sla_breached_sent_at": None,
             "escalonado_em": None,
@@ -844,6 +905,24 @@ def atualizar(
             atualizacao["cancelado_em"] = (
                 agora if atualizacao["status"] == "Cancelado" else None
             )
+            if p.sla_paused_at is not None and not departamento_seguinte:
+                if atualizacao["status"] not in {"Resolvido", "Cancelado"} and p.sla_due_at is not None:
+                    dept_atual = db.scalar(
+                        select(Department).where(Department.chave == p.departamento_chave)
+                    )
+                    holidays = load_active_holidays(db, tenant_key=p.tenant_key or "default")
+                    new_due, added_secs = extend_sla_due_at(
+                        p.sla_due_at,
+                        p.sla_paused_at,
+                        agora,
+                        horario=dept_atual.horario if dept_atual else None,
+                        holidays=holidays,
+                    )
+                    atualizacao["sla_due_at"] = new_due
+                    atualizacao["sla_paused_seconds"] = (p.sla_paused_seconds or 0) + added_secs
+                    if new_due > agora:
+                        atualizacao["sla_warning_sent_at"] = None
+                atualizacao["sla_paused_at"] = None
         if departamento_seguinte:
             atualizacao["sla_due_at"] = compute_department_sla_due_at(
                 db,

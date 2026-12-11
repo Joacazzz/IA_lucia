@@ -62,3 +62,13 @@ export function priorityBadgeClass(prioridade) {
   if (prioridade === "baixa") return "b-gray";
   return "b-acc";
 }
+
+export function formatPausedDuration(seconds) {
+  if (!seconds || seconds <= 0) return "";
+  const totalMin = Math.round(seconds / 60);
+  if (totalMin < 1) return "< 1 min";
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hours === 0) return `${mins} min`;
+  return mins > 0 ? `${hours}h ${mins}min` : `${hours}h`;
+}

@@ -87,6 +87,7 @@ def resumo(
         .where(
             *conditions,
             Protocol.status.not_in(["Resolvido", "Cancelado"]),
+            Protocol.sla_paused_at.is_(None),
             Protocol.sla_due_at <= agora_utc,
         )
         .group_by(Protocol.departamento_chave)

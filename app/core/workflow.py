@@ -10,8 +10,10 @@ from sqlalchemy import select
 from ..db.documents import utcnow
 from ..db.models import ApprovalRequest, Department, Protocol, ProtocolHistory
 from .access import protocol_departments
-from .sla import compute_department_sla_due_at
+from .sla import compute_department_sla_due_at, extend_sla_due_at, load_active_holidays
 from ..services.notifications import notify_department
+
+SLA_PAUSED_STATES = frozenset({"AGUARDANDO_DADO", "BLOQUEADO"})
 
 WORKFLOW_STATES = (
     "ABERTO",
@@ -336,7 +338,7 @@ def apply_workflow_transition(
     protocol.atualizado_em = agora
     protocol.stalled_alert_sent_at = None
 
-    if target_state in {"BLOQUEADO", "AGUARDANDO_DADO"}:
+    if target_state in SLA_PAUSED_STATES:
         protocol.bloqueio_motivo = motivo
     else:
         protocol.bloqueio_motivo = None
@@ -351,6 +353,33 @@ def apply_workflow_transition(
         details["motivo"] = motivo
     if extra_details:
         details.update(extra_details)
+
+    entering_pause = target_state in SLA_PAUSED_STATES and current_state not in SLA_PAUSED_STATES
+    leaving_pause = current_state in SLA_PAUSED_STATES and target_state not in SLA_PAUSED_STATES
+
+    if entering_pause and protocol.sla_due_at is not None and protocol.sla_paused_at is None:
+        protocol.sla_paused_at = agora
+        details["sla_pausado"] = True
+    elif leaving_pause and protocol.sla_paused_at is not None:
+        if target_state != "CONCLUIDO" and not next_department and protocol.sla_due_at is not None:
+            dept = db.scalar(
+                select(Department).where(Department.chave == protocol.departamento_chave)
+            )
+            holidays = load_active_holidays(db, tenant_key=protocol.tenant_key or "default")
+            new_due, added_secs = extend_sla_due_at(
+                protocol.sla_due_at,
+                protocol.sla_paused_at,
+                agora,
+                horario=dept.horario if dept else None,
+                holidays=holidays,
+            )
+            protocol.sla_due_at = new_due
+            protocol.sla_paused_seconds = (protocol.sla_paused_seconds or 0) + added_secs
+            if new_due > agora:
+                protocol.sla_warning_sent_at = None
+            details["sla_retomado"] = True
+            details["sla_pausa_segundos"] = added_secs
+        protocol.sla_paused_at = None
 
     if next_department:
         previous_dept = protocol.departamento_chave
@@ -369,6 +398,8 @@ def apply_workflow_transition(
             department=next_department,
             tenant_key=protocol.tenant_key or "default",
         )
+        protocol.sla_paused_at = None
+        protocol.sla_paused_seconds = 0
         protocol.sla_warning_sent_at = None
         protocol.sla_breached_sent_at = None
         protocol.escalonado_em = None

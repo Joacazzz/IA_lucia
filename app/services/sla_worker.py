@@ -108,9 +108,10 @@ def scan_deadlines_and_escalate(
     for p in protocolos:
         deps = list(protocol_departments(p))
 
-        # 1. Alerta preventivo antes de estourar o SLA
+        # 1. Alerta preventivo antes de estourar o SLA (ignora protocolos com SLA pausado)
         if (
             p.sla_due_at is not None
+            and p.sla_paused_at is None
             and p.sla_warning_sent_at is None
             and agora < p.sla_due_at <= warning_horizon
         ):
@@ -161,9 +162,10 @@ def scan_deadlines_and_escalate(
                 "timestamp": _utc_iso(agora),
             })
 
-        # 2. Estouro de SLA + escalonamento
+        # 2. Estouro de SLA + escalonamento (ignora protocolos com SLA pausado)
         if (
             p.sla_due_at is not None
+            and p.sla_paused_at is None
             and p.sla_breached_sent_at is None
             and p.sla_due_at <= agora
         ):

@@ -5,7 +5,7 @@ import { useToast } from "../Toasts";
 import { StatusBadge, WorkflowStateBadge, deptoLabel, fmtDate } from "../../utils";
 import ProtocolHistorySection from "./ProtocolHistorySection";
 import ProtocolWorkflowPanel from "./ProtocolWorkflowPanel";
-import { isProtocolClosed, priorityBadgeClass } from "./constants";
+import { formatPausedDuration, isProtocolClosed, priorityBadgeClass } from "./constants";
 
 export default function ProtocolDetail({
   proto,
@@ -294,11 +294,21 @@ export default function ProtocolDetail({
               <span className="dv">
                 {proto.sla_due_at ? (
                   closed ? "Encerrado" : (
-                    new Date(proto.sla_due_at) < new Date()
+                    proto.sla_paused_at ? (
+                      <>
+                        <span className="trigger-pill">SLA pausado</span>{" "}
+                        <span className="cell-sub">desde {fmtDate(proto.sla_paused_at)}</span>
+                      </>
+                    ) : new Date(proto.sla_due_at) < new Date()
                       ? <span className="sla-late">{proto.escalonado_em ? "Escalonado" : "Atrasado"} ({fmtDate(proto.sla_due_at)})</span>
                       : fmtDate(proto.sla_due_at)
                   )
                 ) : "Não configurado"}
+                {proto.sla_paused_seconds > 0 && (
+                  <span className="cell-sub" style={{ display: "block" }}>
+                    Tempo útil pausado: {formatPausedDuration(proto.sla_paused_seconds)}
+                  </span>
+                )}
               </span>
             </div>
           </div>

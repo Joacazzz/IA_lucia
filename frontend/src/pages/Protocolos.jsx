@@ -3,6 +3,7 @@ import { api } from "../api";
 import { useToast } from "../components/Toasts";
 import NewProtocolModal from "../components/protocolos/NewProtocolModal";
 import ProtocolDetail from "../components/protocolos/ProtocolDetail";
+import ProtocolFiltersBar from "../components/protocolos/ProtocolFiltersBar";
 import ProtocolTable from "../components/protocolos/ProtocolTable";
 import {
   PAGE_SIZE,
@@ -10,7 +11,7 @@ import {
   belongsToDepartment,
   isProtocolClosed,
 } from "../components/protocolos/constants";
-import { WORKFLOW_STATES, deptoLabel, useDebounced } from "../utils";
+import { deptoLabel, useDebounced } from "../utils";
 
 export default function Protocolos({
   deptos,
@@ -25,6 +26,11 @@ export default function Protocolos({
   const toast = useToast();
   const [fDepto, setFDepto] = useState("");
   const [fEstado, setFEstado] = useState("");
+  const [fPrioridade, setFPrioridade] = useState("");
+  const [fResponsavelId, setFResponsavelId] = useState("");
+  const [fModeloId, setFModeloId] = useState("");
+  const [fCriadoDe, setFCriadoDe] = useState("");
+  const [fCriadoAte, setFCriadoAte] = useState("");
   const [fArquivados, setFArquivados] = useState("ativos");
   const [fAtrasados, setFAtrasados] = useState(false);
   const [ordenacao, setOrdenacao] = useState("atualizacao");
@@ -33,6 +39,8 @@ export default function Protocolos({
   const q = useDebounced(busca.trim(), 350);
   const [page, setPage] = useState(0);
   const [data, setData] = useState({ items: [], total: 0 });
+  const [responsaveisFiltro, setResponsaveisFiltro] = useState([]);
+  const [modelosFiltro, setModelosFiltro] = useState([]);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [archivingNumber, setArchivingNumber] = useState(null);
@@ -72,19 +80,19 @@ export default function Protocolos({
     onChanged();
   }
 
-  // Mudou filtro → volta para a primeira página.
-  useEffect(() => {
-    setPage(0);
-  }, [fDepto, fEstado, fArquivados, fAtrasados, ordenacao, q, meus]);
+  function clearAdvancedFilters() {
+    setFPrioridade("");
+    setFResponsavelId("");
+    setFModeloId("");
+    setFCriadoDe("");
+    setFCriadoAte("");
+  }
 
-  useEffect(() => {
-    const ctrl = new AbortController();
+  const buildFilterParams = useCallback((extra = {}) => {
     const params = new URLSearchParams({
-      limit: String(PAGE_SIZE),
-      offset: String(page * PAGE_SIZE),
       arquivados: fArquivados,
       ordenar: ordenacao,
-      priorizar_meu_setor: "true",
+      ...extra,
     });
     if (fDepto) params.set("departamento", fDepto);
     if (fEstado === "Cancelado") {
@@ -92,9 +100,86 @@ export default function Protocolos({
     } else if (fEstado) {
       params.set("workflow_state", fEstado);
     }
+    if (fPrioridade) params.set("prioridade", fPrioridade);
+    if (fResponsavelId !== "") params.set("responsavel_id", fResponsavelId);
+    if (fModeloId) params.set("modelo_id", fModeloId);
+    if (fCriadoDe) params.set("criado_de", fCriadoDe);
+    if (fCriadoAte) params.set("criado_ate", fCriadoAte);
     if (fAtrasados) params.set("atrasados", "true");
     if (meus) params.set("meus", "true");
     if (q) params.set("q", q);
+    return params;
+  }, [
+    fArquivados,
+    ordenacao,
+    fDepto,
+    fEstado,
+    fPrioridade,
+    fResponsavelId,
+    fModeloId,
+    fCriadoDe,
+    fCriadoAte,
+    fAtrasados,
+    meus,
+    q,
+  ]);
+
+  // Carrega catálogos para filtros avançados (modelos e responsáveis).
+  useEffect(() => {
+    const ctrl = new AbortController();
+    api.get("/protocolos/modelos", { signal: ctrl.signal })
+      .then(setModelosFiltro)
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [refreshKey]);
+
+  useEffect(() => {
+    if (!canUpdate) {
+      setResponsaveisFiltro([]);
+      return undefined;
+    }
+    const ctrl = new AbortController();
+    const qs = fDepto && isAdmin ? `?departamento=${encodeURIComponent(fDepto)}` : "";
+    api.get(`/protocolos/responsaveis-disponiveis${qs}`, { signal: ctrl.signal })
+      .then(setResponsaveisFiltro)
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [canUpdate, isAdmin, fDepto]);
+
+  // Se o setor mudar e o modelo selecionado pertencer a outro setor, limpa o filtro de modelo.
+  useEffect(() => {
+    if (!fModeloId || !fDepto) return;
+    const match = modelosFiltro.find((m) => String(m.id) === String(fModeloId));
+    if (match && match.departamento_chave !== fDepto) {
+      setFModeloId("");
+    }
+  }, [fDepto, fModeloId, modelosFiltro]);
+
+  // Mudou filtro → volta para a primeira página.
+  useEffect(() => {
+    setPage(0);
+  }, [
+    fDepto,
+    fEstado,
+    fPrioridade,
+    fResponsavelId,
+    fModeloId,
+    fCriadoDe,
+    fCriadoAte,
+    fArquivados,
+    fAtrasados,
+    ordenacao,
+    q,
+    meus,
+  ]);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const params = buildFilterParams({
+      limit: String(PAGE_SIZE),
+      offset: String(page * PAGE_SIZE),
+      priorizar_meu_setor: "true",
+    });
     setLoading(true);
     api.list(`/protocolos?${params}`, { signal: ctrl.signal })
       .then((r) => { setData(r); setLoading(false); })
@@ -104,7 +189,7 @@ export default function Protocolos({
         setLoading(false);
       });
     return () => ctrl.abort();
-  }, [fDepto, fEstado, fArquivados, fAtrasados, ordenacao, meus, q, page, refreshKey, toast]);
+  }, [buildFilterParams, page, refreshKey, toast]);
 
   useEffect(() => {
     if (!focusProtocolNumber) return undefined;
@@ -160,21 +245,7 @@ export default function Protocolos({
   async function exportarCsv() {
     setExporting(true);
     try {
-      const params = new URLSearchParams({
-        limit: "200",
-        offset: "0",
-        arquivados: fArquivados,
-        ordenar: ordenacao,
-      });
-      if (fDepto) params.set("departamento", fDepto);
-      if (fEstado === "Cancelado") {
-        params.set("status", "Cancelado");
-      } else if (fEstado) {
-        params.set("workflow_state", fEstado);
-      }
-      if (fAtrasados) params.set("atrasados", "true");
-      if (meus) params.set("meus", "true");
-      if (q) params.set("q", q);
+      const params = buildFilterParams({ limit: "200", offset: "0" });
       const rows = [];
       let total = data.total;
       while (rows.length < total) {
@@ -190,8 +261,11 @@ export default function Protocolos({
         ["Origem", (item) => deptoLabel(deptosByKey, item.departamento_origem_chave)],
         ["Destino", (item) => deptoLabel(deptosByKey, item.departamento_chave)],
         ["Responsável", (item) => item.responsavel_nome],
+        ["Prioridade", (item) => item.prioridade || "normal"],
+        ["Modelo", (item) => item.modelo_nome || ""],
         ["Estado", (item) => item.workflow_state || item.status],
         ["Status", (item) => item.status],
+        ["SLA pausado", (item) => (item.sla_paused_at ? "Sim" : "Não")],
         ["Arquivado", (item) => (item.arquivado ? "Sim" : "Não")],
         ["Descrição", (item) => item.descricao],
         ["Última atualização", (item) => item.atualizado_em],
@@ -315,75 +389,37 @@ export default function Protocolos({
           </div>
         </div>
 
-        <div className="protocol-toolbar">
-          <div className="protocol-toolbar-row">
-            <div className="segmented-pills" role="group" aria-label="Visualização de arquivo">
-              <button
-                type="button"
-                className={`segmented-pill ${fArquivados === "ativos" ? "active" : ""}`}
-                onClick={() => setFArquivados("ativos")}
-              >
-                Ativos
-              </button>
-              <button
-                type="button"
-                className={`segmented-pill ${fArquivados === "arquivados" ? "active" : ""}`}
-                onClick={() => setFArquivados("arquivados")}
-              >
-                Arquivados
-              </button>
-            </div>
-            <button
-              type="button"
-              className={`btn btn-sm ${meus ? "btn-primary" : "btn-ghost"}`}
-              aria-pressed={meus}
-              onClick={() => setMeus((value) => !value)}
-            >
-              Meus
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${fAtrasados ? "btn-primary" : "btn-ghost"}`}
-              aria-pressed={fAtrasados}
-              onClick={() => setFAtrasados((value) => !value)}
-            >
-              Atrasados
-            </button>
-          </div>
-
-          <div className="protocol-toolbar-row">
-            <input
-              className="input protocol-search"
-              type="search"
-              placeholder="Buscar por número ou descrição…"
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-            />
-            <select className="select" value={fDepto} onChange={(e) => setFDepto(e.target.value)}>
-              <option value="">Todos os setores</option>
-              {deptos.map((d) => <option key={d.chave} value={d.chave}>{d.nome}</option>)}
-            </select>
-            <select
-              className="select"
-              aria-label="Filtrar por estado"
-              value={fEstado}
-              onChange={(e) => setFEstado(e.target.value)}
-            >
-              <option value="">Todos os estados</option>
-              {WORKFLOW_STATES.map((state) => <option key={state} value={state}>{state}</option>)}
-              <option value="Cancelado">Cancelado</option>
-            </select>
-            <select
-              className="select"
-              aria-label="Ordenar protocolos"
-              value={ordenacao}
-              onChange={(event) => setOrdenacao(event.target.value)}
-            >
-              <option value="atualizacao">Mais recentes</option>
-              <option value="sla">SLA mais próximo</option>
-            </select>
-          </div>
-        </div>
+        <ProtocolFiltersBar
+          deptos={deptos}
+          responsaveis={responsaveisFiltro}
+          modelos={modelosFiltro}
+          canFilterResponsavel={canUpdate}
+          fArquivados={fArquivados}
+          onArquivadosChange={setFArquivados}
+          meus={meus}
+          onToggleMeus={() => setMeus((value) => !value)}
+          fAtrasados={fAtrasados}
+          onToggleAtrasados={() => setFAtrasados((value) => !value)}
+          busca={busca}
+          onBuscaChange={setBusca}
+          fDepto={fDepto}
+          onDeptoChange={setFDepto}
+          fEstado={fEstado}
+          onEstadoChange={setFEstado}
+          ordenacao={ordenacao}
+          onOrdenacaoChange={setOrdenacao}
+          fPrioridade={fPrioridade}
+          onPrioridadeChange={setFPrioridade}
+          fResponsavelId={fResponsavelId}
+          onResponsavelChange={setFResponsavelId}
+          fModeloId={fModeloId}
+          onModeloChange={setFModeloId}
+          fCriadoDe={fCriadoDe}
+          onCriadoDeChange={setFCriadoDe}
+          fCriadoAte={fCriadoAte}
+          onCriadoAteChange={setFCriadoAte}
+          onClearAdvanced={clearAdvancedFilters}
+        />
 
         {loading && data.items.length === 0 ? (
           <div className="loading-line">Carregando…</div>

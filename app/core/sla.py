@@ -133,33 +133,15 @@ def parse_business_schedule(horario: str | None) -> BusinessSchedule:
     return BusinessSchedule(frozenset(weekdays), tuple(intervals))
 
 
-def calculate_sla_due_at(
-    start_utc: dt.datetime,
-    sla_horas: int | None,
-    *,
-    horario: str | None = None,
-    holidays: Iterable[HolidayLike | dt.date] = (),
-    tz_name: str | None = None,
-) -> dt.datetime | None:
-    """Calcula o vencimento do SLA em UTC (naive) contando apenas horas úteis.
+def _to_aware_utc(value: dt.datetime) -> dt.datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=dt.timezone.utc)
+    return value.astimezone(dt.timezone.utc)
 
-    Considera:
-    - Dias e faixas de horário do expediente do departamento (``horario``)
-    - Fuso horário configurado em ``settings.TIMEZONE`` (ex.: ``America/Sao_Paulo``)
-    - Feriados nacionais, estaduais, municipais e pontos facultativos ativos
-    """
-    if sla_horas is None or sla_horas <= 0:
-        return None
 
-    tz = ZoneInfo(tz_name or settings.TIMEZONE)
-    if start_utc.tzinfo is None:
-        start_aware = start_utc.replace(tzinfo=dt.timezone.utc)
-    else:
-        start_aware = start_utc.astimezone(dt.timezone.utc)
-
-    cursor = start_aware.astimezone(tz)
-    schedule = parse_business_schedule(horario)
-
+def _build_holiday_sets(
+    holidays: Iterable[HolidayLike | dt.date],
+) -> tuple[set[dt.date], set[tuple[int, int]]]:
     fixed_holidays: set[dt.date] = set()
     recurring_holidays: set[tuple[int, int]] = set()
     for item in holidays:
@@ -173,8 +155,27 @@ def calculate_sla_due_at(
                 recurring_holidays.add((item_date.month, item_date.day))
             else:
                 fixed_holidays.add(item_date)
+    return fixed_holidays, recurring_holidays
 
-    remaining = dt.timedelta(hours=sla_horas)
+
+def add_business_duration(
+    start_utc: dt.datetime,
+    duration: dt.timedelta,
+    *,
+    horario: str | None = None,
+    holidays: Iterable[HolidayLike | dt.date] = (),
+    tz_name: str | None = None,
+) -> dt.datetime:
+    """Soma uma duração útil (``timedelta``) a ``start_utc`` respeitando expediente e feriados."""
+    start_aware = _to_aware_utc(start_utc)
+    if duration <= dt.timedelta(0):
+        return start_aware.replace(tzinfo=None)
+
+    tz = ZoneInfo(tz_name or settings.TIMEZONE)
+    cursor = start_aware.astimezone(tz)
+    schedule = parse_business_schedule(horario)
+    fixed_holidays, recurring_holidays = _build_holiday_sets(holidays)
+    remaining = duration
 
     for _ in range(_MAX_CALENDAR_SCAN_DAYS):
         day = cursor.date()
@@ -199,7 +200,102 @@ def calculate_sla_due_at(
         cursor = dt.datetime.combine(next_day, dt.time(0, 0), tzinfo=tz)
 
     # Fallback de segurança caso a agenda seja totalmente bloqueada por feriados
-    return (start_aware + dt.timedelta(hours=sla_horas)).replace(tzinfo=None)
+    return (start_aware + duration).replace(tzinfo=None)
+
+
+def count_business_seconds(
+    start_utc: dt.datetime,
+    end_utc: dt.datetime,
+    *,
+    horario: str | None = None,
+    holidays: Iterable[HolidayLike | dt.date] = (),
+    tz_name: str | None = None,
+) -> int:
+    """Conta quantos segundos úteis transcorreram entre ``start_utc`` e ``end_utc``."""
+    start_aware = _to_aware_utc(start_utc)
+    end_aware = _to_aware_utc(end_utc)
+    if end_aware <= start_aware:
+        return 0
+
+    tz = ZoneInfo(tz_name or settings.TIMEZONE)
+    start_local = start_aware.astimezone(tz)
+    end_local = end_aware.astimezone(tz)
+    schedule = parse_business_schedule(horario)
+    fixed_holidays, recurring_holidays = _build_holiday_sets(holidays)
+
+    total_seconds = 0.0
+    day = start_local.date()
+    end_day = end_local.date()
+    scanned = 0
+    while day <= end_day and scanned < _MAX_CALENDAR_SCAN_DAYS:
+        is_holiday = day in fixed_holidays or (day.month, day.day) in recurring_holidays
+        if day.weekday() in schedule.weekdays and not is_holiday:
+            for iv_start_t, iv_end_t in schedule.intervals:
+                iv_start = dt.datetime.combine(day, iv_start_t, tzinfo=tz)
+                iv_end = dt.datetime.combine(day, iv_end_t, tzinfo=tz)
+                seg_start = iv_start if iv_start > start_local else start_local
+                seg_end = iv_end if iv_end < end_local else end_local
+                if seg_end > seg_start:
+                    total_seconds += (seg_end - seg_start).total_seconds()
+        day += dt.timedelta(days=1)
+        scanned += 1
+
+    return max(0, int(round(total_seconds)))
+
+
+def extend_sla_due_at(
+    current_due_utc: dt.datetime,
+    paused_at_utc: dt.datetime,
+    resumed_at_utc: dt.datetime,
+    *,
+    horario: str | None = None,
+    holidays: Iterable[HolidayLike | dt.date] = (),
+    tz_name: str | None = None,
+) -> tuple[dt.datetime, int]:
+    """Prorroga ``current_due_utc`` pelo tempo útil decorrido durante a pausa."""
+    paused_seconds = count_business_seconds(
+        paused_at_utc,
+        resumed_at_utc,
+        horario=horario,
+        holidays=holidays,
+        tz_name=tz_name,
+    )
+    if paused_seconds <= 0:
+        return _to_aware_utc(current_due_utc).replace(tzinfo=None), 0
+    new_due = add_business_duration(
+        current_due_utc,
+        dt.timedelta(seconds=paused_seconds),
+        horario=horario,
+        holidays=holidays,
+        tz_name=tz_name,
+    )
+    return new_due, paused_seconds
+
+
+def calculate_sla_due_at(
+    start_utc: dt.datetime,
+    sla_horas: int | None,
+    *,
+    horario: str | None = None,
+    holidays: Iterable[HolidayLike | dt.date] = (),
+    tz_name: str | None = None,
+) -> dt.datetime | None:
+    """Calcula o vencimento do SLA em UTC (naive) contando apenas horas úteis.
+
+    Considera:
+    - Dias e faixas de horário do expediente do departamento (``horario``)
+    - Fuso horário configurado em ``settings.TIMEZONE`` (ex.: ``America/Sao_Paulo``)
+    - Feriados nacionais, estaduais, municipais e pontos facultativos ativos
+    """
+    if sla_horas is None or sla_horas <= 0:
+        return None
+    return add_business_duration(
+        start_utc,
+        dt.timedelta(hours=sla_horas),
+        horario=horario,
+        holidays=holidays,
+        tz_name=tz_name,
+    )
 
 
 def load_active_holidays(db, tenant_key: str = "default") -> list:

@@ -513,6 +513,20 @@ class ProtocoloModeloOut(ORM):
     atualizado_em: UtcDateTime
 
 
+class ProtocoloAnexoIn(BaseModel):
+    nome_arquivo: str = Field(min_length=1, max_length=255)
+    content_type: str = Field(min_length=3, max_length=100)
+    conteudo_base64: str = Field(min_length=4, max_length=7_500_000)
+
+
+class ProtocoloAnexoOut(ORM):
+    id: int
+    nome_arquivo: str
+    content_type: str
+    tamanho_bytes: int
+    criado_em: UtcDateTime
+
+
 class ProtoCreate(BaseModel):
     departamento_origem_chave: Optional[str] = None
     departamento_chave: str
@@ -522,6 +536,7 @@ class ProtoCreate(BaseModel):
     critico: bool = False
     modelo_id: Optional[int] = None
     dados_formulario: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
+    anexos: list[ProtocoloAnexoIn] = Field(default_factory=list, max_length=5)
 
 
 class ProtoUpdate(BaseModel):
@@ -549,6 +564,8 @@ class ProtocoloOut(ORM):
     responsavel_nome: Optional[str] = None
     sla_horas: Optional[int] = None
     sla_due_at: Optional[UtcDateTime] = None
+    sla_paused_at: Optional[UtcDateTime] = None
+    sla_paused_seconds: int = 0
     sla_warning_sent_at: Optional[UtcDateTime] = None
     sla_breached_sent_at: Optional[UtcDateTime] = None
     escalonado_em: Optional[UtcDateTime] = None
@@ -879,20 +896,6 @@ class ChatConvertProtocolIn(BaseModel):
     departamento_proximo_chave: Optional[str] = None
     descricao: str = Field(min_length=1, max_length=10_000)
     critico: bool = False
-
-
-class ProtocoloAnexoIn(BaseModel):
-    nome_arquivo: str = Field(min_length=1, max_length=255)
-    content_type: str = Field(min_length=3, max_length=100)
-    conteudo_base64: str = Field(min_length=4, max_length=7_500_000)
-
-
-class ProtocoloAnexoOut(ORM):
-    id: int
-    nome_arquivo: str
-    content_type: str
-    tamanho_bytes: int
-    criado_em: UtcDateTime
 
 
 class ProtocoloComentarioIn(BaseModel):

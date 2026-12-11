@@ -1,8 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import Modal from "../Modal";
 import { useToast } from "../Toasts";
-import { priorityBadgeClass } from "./constants";
+import { formatBytes, readFileAsDataUrl } from "../../utils";
+import {
+  ALLOWED_COMMENT_MIME,
+  MAX_COMMENT_FILES,
+  MAX_COMMENT_FILE_BYTES,
+  priorityBadgeClass,
+} from "./constants";
 
 export default function NewProtocolModal({ deptos, user, isAdmin, onClose, onCreated }) {
   const toast = useToast();
@@ -17,8 +23,10 @@ export default function NewProtocolModal({ deptos, user, isAdmin, onClose, onCre
   const [modelos, setModelos] = useState([]);
   const [selectedModeloId, setSelectedModeloId] = useState("");
   const [formValues, setFormValues] = useState({});
+  const [pendingFiles, setPendingFiles] = useState([]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
+  const fileInputRef = useRef(null);
   const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
 
   const isOwnUserWithoutSector = user?.papel === "user" && !user?.departamento_chave;
@@ -56,6 +64,54 @@ export default function NewProtocolModal({ deptos, user, isAdmin, onClose, onCre
     }
   }
 
+  async function anexarArquivos(fileList) {
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return;
+    if (pendingFiles.length + incoming.length > MAX_COMMENT_FILES) {
+      toast(`Máximo de ${MAX_COMMENT_FILES} arquivos por protocolo.`, "error");
+      return;
+    }
+    const prepared = [];
+    for (const file of incoming) {
+      const mime = (file.type || "").toLowerCase();
+      if (!ALLOWED_COMMENT_MIME.has(mime)) {
+        toast(`"${file.name}" não é suportado. Envie apenas PDF ou imagens (PNG, JPG, WebP, GIF).`, "error");
+        continue;
+      }
+      if (file.size > MAX_COMMENT_FILE_BYTES) {
+        toast(`"${file.name}" excede o limite de 5 MB.`, "error");
+        continue;
+      }
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        prepared.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          nome_arquivo: file.name || (mime === "application/pdf" ? "documento.pdf" : "imagem.png"),
+          content_type: mime,
+          tamanho_bytes: file.size,
+          conteudo_base64: dataUrl,
+          isImage: mime.startsWith("image/"),
+        });
+      } catch (error) {
+        toast(error.message, "error");
+      }
+    }
+    if (prepared.length) {
+      setPendingFiles((current) => [...current, ...prepared].slice(0, MAX_COMMENT_FILES));
+    }
+  }
+
+  function handlePasteFiles(event) {
+    const items = Array.from(event.clipboardData?.items || []);
+    const files = items
+      .filter((item) => item.kind === "file")
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (files.length) {
+      anexarArquivos(files);
+    }
+  }
+
   async function salvar() {
     if ((!isOwnUserWithoutSector && !f.departamento_origem_chave) || !f.departamento_chave) {
       return setErr("Selecione os departamentos necessários.");
@@ -85,6 +141,11 @@ export default function NewProtocolModal({ deptos, user, isAdmin, onClose, onCre
         ...f,
         modelo_id: activeModelo ? activeModelo.id : null,
         dados_formulario: activeModelo ? formValues : {},
+        anexos: pendingFiles.map((file) => ({
+          nome_arquivo: file.nome_arquivo,
+          content_type: file.content_type,
+          conteudo_base64: file.conteudo_base64,
+        })),
       };
       if (!isAdmin && !isOwnUserWithoutSector) delete payload.departamento_origem_chave;
       if (!payload.departamento_origem_chave) delete payload.departamento_origem_chave;
@@ -259,10 +320,64 @@ export default function NewProtocolModal({ deptos, user, isAdmin, onClose, onCre
         <label className="fl">{activeModelo ? "Observações adicionais (opcional)" : "Descrição *"}</label>
         <textarea
           className="ft"
-          placeholder={activeModelo ? "Complemente se necessário (os campos do modelo já serão incluídos)…" : "Descreva detalhadamente…"}
+          placeholder={activeModelo ? "Complemente se necessário (os campos do modelo já serão incluídos)…" : "Descreva detalhadamente… (você também pode colar imagens com Ctrl+V)"}
           value={f.descricao}
           onChange={set("descricao")}
+          onPaste={handlePasteFiles}
         />
+      </div>
+
+      <div className="fg">
+        <label className="fl">Anexos iniciais (opcional)</label>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/pdf,image/png,image/jpeg,image/webp,image/gif"
+          multiple
+          hidden
+          onChange={(event) => {
+            anexarArquivos(event.target.files);
+            event.target.value = "";
+          }}
+        />
+        <div className="comment-actions-row" style={{ marginTop: 4 }}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={saving || pendingFiles.length >= MAX_COMMENT_FILES}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            📎 Anexar PDF / imagem
+          </button>
+          <span className="card-sub">
+            Até {MAX_COMMENT_FILES} arquivos (máx. 5 MB cada)
+          </span>
+        </div>
+        {pendingFiles.length > 0 && (
+          <div className="attachment-queue" style={{ marginTop: 8 }}>
+            {pendingFiles.map((file) => (
+              <div className="attachment-chip" key={file.id}>
+                {file.isImage ? (
+                  <img className="attachment-thumb" src={file.conteudo_base64} alt={file.nome_arquivo} />
+                ) : (
+                  <span className="attachment-pdf-badge" aria-hidden="true">PDF</span>
+                )}
+                <div className="attachment-chip-info">
+                  <span className="attachment-chip-name">{file.nome_arquivo}</span>
+                  <span className="attachment-chip-size">{formatBytes(file.tamanho_bytes)}</span>
+                </div>
+                <button
+                  type="button"
+                  className="attachment-chip-remove"
+                  aria-label={`Remover ${file.nome_arquivo}`}
+                  onClick={() => setPendingFiles((cur) => cur.filter((item) => item.id !== file.id))}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="fg">

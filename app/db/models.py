@@ -198,6 +198,10 @@ class Protocol(Base):
     )
     sla_horas: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sla_due_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    sla_paused_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    sla_paused_seconds: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     sla_warning_sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     sla_breached_sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     escalonado_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
