@@ -6,6 +6,7 @@ import ChatComposer from "../components/chat/ChatComposer";
 import ChatMessageList from "../components/chat/ChatMessageList";
 import ChatSidebar from "../components/chat/ChatSidebar";
 import ConvertProtocolModal from "../components/chat/ConvertProtocolModal";
+import GroupSettingsModal from "../components/chat/GroupSettingsModal";
 import NewGroupModal from "../components/chat/NewGroupModal";
 import {
   ALLOWED_CHAT_MIME,
@@ -50,13 +51,20 @@ export default function Chat({
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [nextBefore, setNextBefore] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const qMsg = useDebounced(searchQuery.trim(), 250);
+  const [onlyAttachments, setOnlyAttachments] = useState(false);
+
   const [draft, setDraft] = useState("");
+  const [replyTo, setReplyTo] = useState(null);
   const [pendingFiles, setPendingFiles] = useState([]);
   const [previewAttachment, setPreviewAttachment] = useState(null);
   const [sending, setSending] = useState(false);
 
+  const [typingByConv, setTypingByConv] = useState({});
   const [selectedMsgIds, setSelectedMsgIds] = useState([]);
   const [groupModal, setGroupModal] = useState(false);
+  const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
   const [convertModal, setConvertModal] = useState(null);
   const bottomRef = useRef(null);
 
@@ -101,26 +109,64 @@ export default function Chat({
     if (previewAttachment?.url) URL.revokeObjectURL(previewAttachment.url);
   }, [previewAttachment]);
 
-  // Carrega mensagens ao trocar de conversa ativa
+  // Expira indicadores de digitação parados após 4 segundos
+  useEffect(() => {
+    const hasTyping = Object.values(typingByConv).some((map) => Object.keys(map || {}).length > 0);
+    if (!hasTyping) return undefined;
+    const interval = setInterval(() => {
+      const cutoff = Date.now() - 4000;
+      setTypingByConv((prev) => {
+        let changed = false;
+        const next = {};
+        for (const [cid, usersMap] of Object.entries(prev)) {
+          const kept = {};
+          for (const [uid, info] of Object.entries(usersMap || {})) {
+            if (info.ts > cutoff) {
+              kept[uid] = info;
+            } else {
+              changed = true;
+            }
+          }
+          if (Object.keys(kept).length > 0) next[cid] = kept;
+        }
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [typingByConv]);
+
+  // Reseta estado da conversa ao trocar de thread
+  useEffect(() => {
+    setSelectedMsgIds([]);
+    setPendingFiles([]);
+    setReplyTo(null);
+    setSearchQuery("");
+    setOnlyAttachments(false);
+    setGroupSettingsOpen(false);
+  }, [activeConvId]);
+
+  // Carrega mensagens (suporta busca por texto e filtro somente anexos)
   useEffect(() => {
     if (!activeConvId) {
       setMessages([]);
       setHasMore(false);
       setNextBefore(null);
-      setSelectedMsgIds([]);
-      setPendingFiles([]);
       return;
     }
     const ctrl = new AbortController();
     setLoadingMsgs(true);
-    setSelectedMsgIds([]);
-    setPendingFiles([]);
-    api.get(`/chat/conversations/${activeConvId}/messages?limit=50`, { signal: ctrl.signal })
+    const params = new URLSearchParams({ limit: "50" });
+    if (qMsg) params.set("q", qMsg);
+    if (onlyAttachments) params.set("somente_anexos", "true");
+
+    api.get(`/chat/conversations/${activeConvId}/messages?${params}`, { signal: ctrl.signal })
       .then((page) => {
         setMessages(page.items || []);
         setHasMore(Boolean(page.has_more));
         setNextBefore(page.next_before ?? null);
-        requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: "auto" }));
+        if (!qMsg && !onlyAttachments) {
+          requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: "auto" }));
+        }
       })
       .catch((error) => {
         if (error.name !== "AbortError") toast(error.message, "error");
@@ -129,18 +175,20 @@ export default function Chat({
         if (!ctrl.signal.aborted) setLoadingMsgs(false);
       });
 
-    api.post(`/chat/conversations/${activeConvId}/read`, {})
-      .then(() => {
-        setConversations((prev) => {
-          const next = prev.map((c) => (c.id === activeConvId ? { ...c, unread_count: 0 } : c));
-          onUnreadChange?.(next.reduce((sum, c) => sum + (c.unread_count || 0), 0));
-          return next;
-        });
-      })
-      .catch(() => {});
+    if (!qMsg && !onlyAttachments) {
+      api.post(`/chat/conversations/${activeConvId}/read`, {})
+        .then(() => {
+          setConversations((prev) => {
+            const next = prev.map((c) => (c.id === activeConvId ? { ...c, unread_count: 0 } : c));
+            onUnreadChange?.(next.reduce((sum, c) => sum + (c.unread_count || 0), 0));
+            return next;
+          });
+        })
+        .catch(() => {});
+    }
 
     return () => ctrl.abort();
-  }, [activeConvId, onUnreadChange, toast]);
+  }, [activeConvId, qMsg, onlyAttachments, onUnreadChange, toast]);
 
   // Processa eventos em tempo real recebidos via WebSocket
   useEffect(() => {
@@ -165,9 +213,44 @@ export default function Chat({
       return;
     }
 
+    if (type === "dm_typing" && ev.conversation_id && ev.user_id !== user?.id) {
+      setTypingByConv((prev) => {
+        const convMap = { ...(prev[ev.conversation_id] || {}) };
+        if (ev.is_typing) {
+          convMap[ev.user_id] = { name: ev.user_name || "Colega", ts: Date.now() };
+        } else {
+          delete convMap[ev.user_id];
+        }
+        return { ...prev, [ev.conversation_id]: convMap };
+      });
+      return;
+    }
+
+    if (type === "dm_read" && ev.conversation_id && ev.user_id) {
+      setConversations((prev) => prev.map((conv) => {
+        if (conv.id !== ev.conversation_id) return conv;
+        return {
+          ...conv,
+          participants: conv.participants.map((p) => (
+            p.id === ev.user_id ? { ...p, last_read_at: ev.last_read_at } : p
+          )),
+        };
+      }));
+      return;
+    }
+
     if (type === "dm_message" && ev.message) {
       const msg = ev.message;
-      if (ev.conversation_id === activeConvId) {
+      // Limpa o indicador de digitação de quem enviou
+      setTypingByConv((prev) => {
+        const convMap = prev[ev.conversation_id];
+        if (!convMap || !convMap[msg.sender_user_id]) return prev;
+        const copy = { ...convMap };
+        delete copy[msg.sender_user_id];
+        return { ...prev, [ev.conversation_id]: copy };
+      });
+
+      if (ev.conversation_id === activeConvId && !qMsg && !onlyAttachments) {
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
         requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }));
         if (msg.sender_user_id !== user?.id) {
@@ -198,13 +281,58 @@ export default function Chat({
       return;
     }
 
+    if ((type === "dm_edited" || type === "dm_deleted") && ev.message) {
+      const updatedMsg = ev.message;
+      if (ev.conversation_id === activeConvId) {
+        setMessages((prev) => prev.map((m) => {
+          if (m.id === updatedMsg.id) return { ...m, ...updatedMsg };
+          if (type === "dm_deleted" && m.reply_to?.id === updatedMsg.id) {
+            return { ...m, reply_to: { ...m.reply_to, deleted: true, content: "", anexos_count: 0 } };
+          }
+          return m;
+        }));
+      }
+      setConversations((prev) => prev.map((c) => (
+        c.id === ev.conversation_id && c.last_message?.id === updatedMsg.id
+          ? { ...c, last_message: { ...c.last_message, ...updatedMsg } }
+          : c
+      )));
+      return;
+    }
+
+    if (type === "dm_reaction" && ev.conversation_id === activeConvId) {
+      const mapped = (ev.reactions || []).map((r) => ({
+        emoji: r.emoji,
+        count: r.count,
+        reacted_by_me: Array.isArray(r.user_ids) && r.user_ids.includes(user?.id),
+        user_names: r.user_names || [],
+      }));
+      setMessages((prev) => prev.map((m) => (
+        m.id === ev.message_id ? { ...m, reactions: mapped } : m
+      )));
+      return;
+    }
+
+    if (type === "chat_group_updated") {
+      if (ev.action === "member_removed" && ev.removed_user_id === user?.id) {
+        setConversations((prev) => prev.filter((c) => c.id !== ev.conversation_id));
+        if (activeConvId === ev.conversation_id) {
+          setActiveConvId(null);
+          setGroupSettingsOpen(false);
+        }
+      } else {
+        loadConversations();
+      }
+      return;
+    }
+
     if (type === "dm_converted" && ev.conversation_id === activeConvId) {
       const idSet = new Set(ev.message_ids || []);
       setMessages((prev) => prev.map((m) => (
         idSet.has(m.id) ? { ...m, converted_protocol_numero: ev.protocolo_numero } : m
       )));
     }
-  }, [lastChatEvent, activeConvId, user?.id, loadConversations, onUnreadChange]);
+  }, [lastChatEvent, activeConvId, user?.id, qMsg, onlyAttachments, loadConversations, onUnreadChange]);
 
   async function abrirDm(contact) {
     try {
@@ -224,7 +352,10 @@ export default function Chat({
     if (!activeConvId || !nextBefore || loadingMsgs) return;
     setLoadingMsgs(true);
     try {
-      const page = await api.get(`/chat/conversations/${activeConvId}/messages?limit=50&before=${nextBefore}`);
+      const params = new URLSearchParams({ limit: "50", before: String(nextBefore) });
+      if (qMsg) params.set("q", qMsg);
+      if (onlyAttachments) params.set("somente_anexos", "true");
+      const page = await api.get(`/chat/conversations/${activeConvId}/messages?${params}`);
       setMessages((prev) => {
         const existing = new Set(prev.map((m) => m.id));
         const older = (page.items || []).filter((m) => !existing.has(m.id));
@@ -322,18 +453,30 @@ export default function Chat({
     });
   }
 
+  const emitirDigitando = useCallback((isTyping) => {
+    if (!activeConvId) return;
+    wsSend?.({
+      type: "dm_typing",
+      conversation_id: activeConvId,
+      is_typing: Boolean(isTyping),
+    });
+  }, [activeConvId, wsSend]);
+
   async function enviarMensagem() {
     const content = draft.trim();
     const filesToSend = pendingFiles;
+    const replyId = replyTo?.id ?? null;
     if ((!content && filesToSend.length === 0) || !activeConvId || sending) return;
 
     // Se houver anexos, envia via REST (que salva os arquivos e faz broadcast via WebSocket).
     if (filesToSend.length === 0) {
       setDraft("");
+      setReplyTo(null);
       const sentViaWs = wsSend?.({
         type: "dm_send",
         conversation_id: activeConvId,
         content,
+        ...(replyId ? { reply_to_message_id: replyId } : {}),
       });
       if (sentViaWs) return;
     }
@@ -342,6 +485,7 @@ export default function Chat({
     try {
       const msg = await api.post(`/chat/conversations/${activeConvId}/messages`, {
         content,
+        reply_to_message_id: replyId,
         anexos: filesToSend.map((f) => ({
           nome_arquivo: f.nome_arquivo,
           content_type: f.content_type,
@@ -349,6 +493,7 @@ export default function Chat({
         })),
       });
       setDraft("");
+      setReplyTo(null);
       setPendingFiles([]);
       setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
       requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }));
@@ -361,6 +506,48 @@ export default function Chat({
     }
   }
 
+  async function editarMensagem(messageId, newContent) {
+    if (!activeConvId) return false;
+    try {
+      const updated = await api.patch(
+        `/chat/conversations/${activeConvId}/messages/${messageId}`,
+        { content: newContent },
+      );
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? updated : m)));
+      return true;
+    } catch (error) {
+      toast(error.message, "error");
+      return false;
+    }
+  }
+
+  async function apagarMensagem(messageId) {
+    if (!activeConvId) return;
+    try {
+      const updated = await api.del(`/chat/conversations/${activeConvId}/messages/${messageId}`);
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? updated : m)));
+      setSelectedMsgIds((prev) => prev.filter((id) => id !== messageId));
+      if (replyTo?.id === messageId) setReplyTo(null);
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  async function alternarReacao(messageId, emoji) {
+    if (!activeConvId) return;
+    try {
+      const reactions = await api.post(
+        `/chat/conversations/${activeConvId}/messages/${messageId}/reactions`,
+        { emoji },
+      );
+      setMessages((prev) => prev.map((m) => (
+        m.id === messageId ? { ...m, reactions } : m
+      )));
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
   function toggleSelectMsg(id) {
     setSelectedMsgIds((prev) => (
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -369,11 +556,12 @@ export default function Chat({
 
   function abrirConversaoProtocolo(specificMsg = null) {
     if (!activeConv) return;
+    const validMessages = messages.filter((m) => !m.deleted_at);
     const chosen = specificMsg
       ? [specificMsg]
       : selectedMsgIds.length > 0
-        ? messages.filter((m) => selectedMsgIds.includes(m.id))
-        : messages.slice(-5);
+        ? validMessages.filter((m) => selectedMsgIds.includes(m.id))
+        : validMessages.slice(-5);
 
     const other = activeConv.participants.find((p) => p.id !== user?.id);
     const defaultOrigin = user?.departamento_chave || "";
@@ -407,6 +595,11 @@ export default function Chat({
     ? activeConv.participants.find((p) => p.id !== user?.id)
     : null;
 
+  const typingUsers = useMemo(
+    () => Object.values(typingByConv[activeConvId] || {}),
+    [typingByConv, activeConvId],
+  );
+
   return (
     <div className="chat-shell card">
       <ChatSidebar
@@ -437,10 +630,20 @@ export default function Chat({
               activeConv={activeConv}
               otherParticipant={otherParticipant}
               userId={user?.id}
+              isAdmin={isAdmin}
               messages={messages}
               loadingMsgs={loadingMsgs}
               hasMore={hasMore}
               selectedMsgIds={selectedMsgIds}
+              typingUsers={typingUsers}
+              searchQuery={searchQuery}
+              onlyAttachments={onlyAttachments}
+              onSearchQueryChange={setSearchQuery}
+              onOnlyAttachmentsChange={setOnlyAttachments}
+              onClearSearch={() => {
+                setSearchQuery("");
+                setOnlyAttachments(false);
+              }}
               bottomRef={bottomRef}
               onLoadOlder={carregarAnteriores}
               onToggleSelectMsg={toggleSelectMsg}
@@ -448,17 +651,26 @@ export default function Chat({
               onConvertToProtocol={abrirConversaoProtocolo}
               onOpenAttachment={abrirAnexo}
               onOpenProtocol={onOpenProtocol}
+              onReply={setReplyTo}
+              onEditMessage={editarMensagem}
+              onDeleteMessage={apagarMensagem}
+              onToggleReaction={alternarReacao}
+              onOpenGroupSettings={() => setGroupSettingsOpen(true)}
             />
 
             <ChatComposer
               conversationId={activeConv.id}
               conversationName={activeConv.display_name}
+              userId={user?.id}
               draft={draft}
               onDraftChange={setDraft}
+              replyTo={replyTo}
+              onCancelReply={() => setReplyTo(null)}
               pendingFiles={pendingFiles}
               onAddFiles={adicionarArquivos}
               onRemoveFile={removerArquivoPendente}
               sending={sending}
+              onTypingChange={emitirDigitando}
               onSubmit={enviarMensagem}
             />
           </>
@@ -473,6 +685,24 @@ export default function Chat({
             setGroupModal(false);
             setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
             setActiveConvId(conv.id);
+          }}
+        />
+      )}
+
+      {groupSettingsOpen && activeConv?.type === "GROUP" && (
+        <GroupSettingsModal
+          conversation={activeConv}
+          contacts={contacts}
+          currentUserId={user?.id}
+          isAdmin={isAdmin}
+          onClose={() => setGroupSettingsOpen(false)}
+          onUpdated={(updatedConv) => {
+            setConversations((prev) => prev.map((c) => (c.id === updatedConv.id ? updatedConv : c)));
+          }}
+          onLeftGroup={(convId) => {
+            setGroupSettingsOpen(false);
+            setConversations((prev) => prev.filter((c) => c.id !== convId));
+            setActiveConvId(null);
           }}
         />
       )}

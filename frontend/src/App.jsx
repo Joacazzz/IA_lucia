@@ -270,7 +270,18 @@ export default function App() {
   }, []);
   const onEvent = useCallback((ev) => {
     const evType = ev.type || ev.tipo;
-    if (evType === "chat_presence" || evType === "dm_message" || evType === "dm_converted") {
+    const isChatEvent = (
+      evType === "chat_presence"
+      || evType === "dm_message"
+      || evType === "dm_converted"
+      || evType === "dm_edited"
+      || evType === "dm_deleted"
+      || evType === "dm_reaction"
+      || evType === "dm_typing"
+      || evType === "dm_read"
+      || evType === "chat_group_updated"
+    );
+    if (isChatEvent) {
       setLastChatEvent({ ...ev, _nonce: createId() });
       if (evType === "dm_message" && ev.message && ev.message.sender_user_id !== userIdRef.current) {
         if (pageRef.current !== "chat") {

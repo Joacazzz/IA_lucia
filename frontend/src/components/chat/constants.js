@@ -1,3 +1,5 @@
+export const QUICK_REACTIONS = ["👍", "❤️", "😂", "🔥", "✅", "👀"];
+
 export const ONLINE_BADGE = {
   ONLINE: { cls: "b-grn", label: "ONLINE" },
   OCUPADO: { cls: "b-amb", label: "OCUPADO" },
@@ -195,6 +197,7 @@ export function fileToBase64(file) {
 export function summarizeLastMessage(msg, myId) {
   if (!msg) return "";
   const prefix = msg.sender_user_id === myId ? "Você: " : "";
+  if (msg.deleted_at) return `${prefix}Mensagem apagada`;
   if (msg.content) return `${prefix}${msg.content}`;
   const count = msg.anexos?.length || 0;
   if (count === 1) return `${prefix}📎 ${msg.anexos[0].nome_arquivo}`;
