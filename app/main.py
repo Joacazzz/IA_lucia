@@ -30,7 +30,6 @@ from .db import database
 from .db.database import get_db
 from .db.models import User
 from .db.seed import init_db
-from .schemas import DirectMessageOut
 from .services.memory import MemoryService, short_term_memory, validate_scope_access
 from .services.realtime import manager
 from .services.sla_worker import run_sla_worker_loop
@@ -153,14 +152,26 @@ async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
                     except (TypeError, ValueError):
                         await ws.send_json({"tipo": "erro", "mensagem": "conversation_id inválido."})
                         continue
+                    raw_reply_id = data.get("reply_to_message_id")
+                    reply_to_id = None
+                    if raw_reply_id is not None:
+                        try:
+                            reply_to_id = int(raw_reply_id)
+                        except (TypeError, ValueError):
+                            await ws.send_json({"tipo": "erro", "mensagem": "reply_to_message_id inválido."})
+                            continue
                     with database.SessionLocal() as ws_db:
                         try:
-                            saved_msg, _, participant_ids = chat.persist_direct_message(
+                            saved_msg, saved_attachments, participant_ids = chat.persist_direct_message(
                                 ws_db,
                                 sender_user=resolved_user,
                                 conversation_id=conv_id,
                                 content=str(data.get("content") or ""),
+                                reply_to_message_id=reply_to_id,
                             )
+                            serialized_msg = chat.serialize_message_for_ws(
+                                ws_db, saved_msg, saved_attachments
+                            ).model_dump(mode="json")
                         except HTTPException as exc:
                             await ws.send_json({"tipo": "erro", "mensagem": exc.detail})
                             continue
@@ -168,9 +179,36 @@ async def ws_endpoint(ws: WebSocket, ticket: str = "", db=Depends(get_db)):
                         "tipo": "dm_message",
                         "type": "dm_message",
                         "conversation_id": conv_id,
-                        "message": DirectMessageOut.model_validate(saved_msg).model_dump(mode="json"),
+                        "message": serialized_msg,
                     }
                     await manager.send_to_users(participant_ids, payload)
+                elif msg_type == "dm_typing":
+                    if "chat:internal_access" not in set(resolved_user.get("permissoes") or []):
+                        continue
+                    try:
+                        conv_id = int(data.get("conversation_id"))
+                    except (TypeError, ValueError):
+                        continue
+                    with database.SessionLocal() as ws_db:
+                        participant_ids = chat.get_conversation_participant_ids(
+                            ws_db,
+                            conversation_id=conv_id,
+                            user_id=resolved_user["id"],
+                            tenant_key=tenant_key,
+                        )
+                    targets = [uid for uid in participant_ids if uid != resolved_user["id"]]
+                    if targets:
+                        await manager.send_to_users(
+                            targets,
+                            {
+                                "tipo": "dm_typing",
+                                "type": "dm_typing",
+                                "conversation_id": conv_id,
+                                "user_id": resolved_user["id"],
+                                "user_name": resolved_user["nome"],
+                                "is_typing": bool(data.get("is_typing")),
+                            },
+                        )
                 elif msg_type == "chat" and data.get("mensagem"):
                     scope_type = data.get("scope_type") or "usuario"
                     scope_id = data.get("scope_id")

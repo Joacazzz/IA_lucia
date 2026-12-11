@@ -214,8 +214,11 @@ def test_alembic_atualiza_schema_antigo_e_preserva_dados():
             "SELECT COUNT(*) FROM password_reset_tokens"
         ).scalar_one() == 0
         assert connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM direct_message_reactions"
+        ).scalar_one() == 0
+        assert connection.exec_driver_sql(
             "SELECT prioridade, sla_paused_seconds, csat_nota FROM protocolos WHERE id = 42"
         ).one() == ("normal", 0, None)
         assert connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalar_one() == "0019_auto_assign_and_csat"
+        ).scalar_one() == "0020_chat_v2"

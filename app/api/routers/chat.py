@@ -9,7 +9,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
@@ -27,6 +27,7 @@ from ...db.models import (
     Department,
     DirectMessage,
     DirectMessageAttachment,
+    DirectMessageReaction,
     Protocol,
     Role,
     User,
@@ -38,8 +39,14 @@ from ...schemas import (
     ChatConversationOut,
     ChatConvertProtocolIn,
     ChatGroupCreateIn,
+    ChatGroupMembersIn,
+    ChatGroupUpdateIn,
+    ChatMessageEditIn,
     ChatMessageIn,
     ChatMessagePageOut,
+    ChatReactionSummaryOut,
+    ChatReactionToggleIn,
+    ChatReplyPreviewOut,
     DirectMessageOut,
     ProtocoloOut,
 )
@@ -153,14 +160,147 @@ def _load_attachments_by_message(db, message_ids: list[int]) -> dict[int, list[C
     return grouped
 
 
+def _load_replies_by_message(
+    db,
+    messages: list[DirectMessage],
+) -> dict[int, ChatReplyPreviewOut]:
+    reply_ids = list({
+        msg.reply_to_message_id
+        for msg in messages
+        if msg.reply_to_message_id is not None
+    })
+    if not reply_ids:
+        return {}
+    reply_rows = list(db.scalars(
+        select(DirectMessage).where(DirectMessage.id.in_(reply_ids))
+    ))
+    att_counts = dict(
+        db.execute(
+            select(DirectMessageAttachment.message_id, func.count(DirectMessageAttachment.id))
+            .where(DirectMessageAttachment.message_id.in_(reply_ids))
+            .group_by(DirectMessageAttachment.message_id)
+        ).all()
+    )
+    previews: dict[int, ChatReplyPreviewOut] = {}
+    for row in reply_rows:
+        deleted = row.deleted_at is not None
+        previews[row.id] = ChatReplyPreviewOut(
+            id=row.id,
+            sender_user_id=row.sender_user_id,
+            sender_nome=row.sender_nome,
+            content="" if deleted else (row.content or "")[:180],
+            deleted=deleted,
+            anexos_count=0 if deleted else int(att_counts.get(row.id, 0)),
+        )
+    return previews
+
+
+def _load_reactions_raw(
+    db,
+    message_ids: list[int],
+) -> dict[int, list[dict]]:
+    if not message_ids:
+        return {}
+    rows = db.execute(
+        select(
+            DirectMessageReaction.message_id,
+            DirectMessageReaction.emoji,
+            DirectMessageReaction.user_id,
+            User.nome,
+        )
+        .join(User, User.id == DirectMessageReaction.user_id)
+        .where(DirectMessageReaction.message_id.in_(message_ids))
+        .order_by(DirectMessageReaction.id.asc())
+    ).all()
+    grouped: dict[int, dict[str, dict]] = {}
+    for msg_id, emoji, uid, uname in rows:
+        bucket = grouped.setdefault(msg_id, {}).setdefault(
+            emoji, {"emoji": emoji, "user_ids": [], "user_names": []}
+        )
+        bucket["user_ids"].append(uid)
+        bucket["user_names"].append(uname)
+    return {
+        msg_id: [
+            {
+                "emoji": item["emoji"],
+                "count": len(item["user_ids"]),
+                "user_ids": item["user_ids"],
+                "user_names": item["user_names"],
+            }
+            for item in emoji_map.values()
+        ]
+        for msg_id, emoji_map in grouped.items()
+    }
+
+
+def _to_reaction_summaries(
+    raw_items: list[dict],
+    current_user_id: int | None = None,
+) -> list[ChatReactionSummaryOut]:
+    return [
+        ChatReactionSummaryOut(
+            emoji=item["emoji"],
+            count=item["count"],
+            reacted_by_me=bool(current_user_id and current_user_id in item["user_ids"]),
+            user_names=item["user_names"],
+        )
+        for item in raw_items
+    ]
+
+
 def _serialize_message(
     msg: DirectMessage,
     anexos: list[ChatAttachmentOut] | None = None,
+    *,
+    reply_to: ChatReplyPreviewOut | None = None,
+    reactions: list[ChatReactionSummaryOut] | None = None,
 ) -> DirectMessageOut:
     out = DirectMessageOut.model_validate(msg)
     if anexos is not None:
         out.anexos = anexos
+    if reply_to is not None:
+        out.reply_to = reply_to
+    if reactions is not None:
+        out.reactions = reactions
     return out
+
+
+def serialize_message_for_ws(
+    db,
+    msg: DirectMessage,
+    saved_attachments: list[DirectMessageAttachment] | None = None,
+) -> DirectMessageOut:
+    anexos = [ChatAttachmentOut.model_validate(item) for item in (saved_attachments or [])]
+    replies = _load_replies_by_message(db, [msg])
+    return _serialize_message(
+        msg,
+        anexos,
+        reply_to=replies.get(msg.reply_to_message_id) if msg.reply_to_message_id else None,
+        reactions=[],
+    )
+
+
+def get_conversation_participant_ids(
+    db,
+    *,
+    conversation_id: int,
+    user_id: int,
+    tenant_key: str = "default",
+) -> list[int]:
+    conv = db.scalar(
+        select(ChatConversation).where(
+            ChatConversation.id == conversation_id,
+            ChatConversation.tenant_key == (tenant_key or "default"),
+        )
+    )
+    if not conv:
+        return []
+    ids = list(
+        db.scalars(
+            select(ChatParticipant.user_id).where(ChatParticipant.conversation_id == conv.id)
+        )
+    )
+    return ids if user_id in ids else []
 
 
 def _tenant(user: dict) -> str:
@@ -189,6 +329,8 @@ def _build_contact(
     user: User,
     deptos_by_key: dict[str, Department],
     roles_by_key: dict[str, Role],
+    *,
+    last_read_at: dt.datetime | None = None,
 ) -> ChatContactOut:
     dept = deptos_by_key.get(user.departamento_chave) if user.departamento_chave else None
     role = roles_by_key.get(user.papel)
@@ -206,6 +348,7 @@ def _build_contact(
         status_presenca=user.status_presenca or "disponivel",
         is_online=is_online,
         online_status=online_status,
+        last_read_at=last_read_at,
     )
 
 
@@ -223,13 +366,19 @@ def _hydrate_conversation(
         .order_by(ChatParticipant.id.asc())
     ))
     user_ids = [row.user_id for row in participants_rows]
+    read_by_uid = {row.user_id: row.last_read_at for row in participants_rows}
     users_by_id = {
         u.id: u
         for u in db.scalars(select(User).where(User.id.in_(user_ids)))
     } if user_ids else {}
 
     contacts = [
-        _build_contact(users_by_id[uid], deptos_by_key, roles_by_key)
+        _build_contact(
+            users_by_id[uid],
+            deptos_by_key,
+            roles_by_key,
+            last_read_at=read_by_uid.get(uid),
+        )
         for uid in user_ids
         if uid in users_by_id
     ]
@@ -245,6 +394,7 @@ def _hydrate_conversation(
     unread_conditions = [
         DirectMessage.conversation_id == conv.id,
         DirectMessage.sender_user_id != current_user_id,
+        DirectMessage.deleted_at.is_(None),
     ]
     if my_part and my_part.last_read_at is not None:
         unread_conditions.append(DirectMessage.created_at > my_part.last_read_at)
@@ -268,6 +418,7 @@ def _hydrate_conversation(
         type=conv.type,
         name=conv.name,
         display_name=display_name,
+        created_by_user_id=conv.created_by_user_id,
         participants=contacts,
         last_message=last_msg_out,
         last_message_at=conv.last_message_at,
@@ -282,6 +433,7 @@ def persist_direct_message(
     conversation_id: int,
     content: str,
     anexos: list[tuple[str, str, bytes]] | None = None,
+    reply_to_message_id: int | None = None,
 ) -> tuple[DirectMessage, list[DirectMessageAttachment], list[int]]:
     """Valida participação, salva mensagem e anexos em direct_messages e retorna participantes."""
     cleaned = (content or "").strip()
@@ -308,12 +460,25 @@ def persist_direct_message(
     if not my_part:
         raise HTTPException(403, "Você não é participante desta conversa.")
 
+    valid_reply_id = None
+    if reply_to_message_id is not None:
+        target_reply = db.scalar(
+            select(DirectMessage.id).where(
+                DirectMessage.id == reply_to_message_id,
+                DirectMessage.conversation_id == conv.id,
+            )
+        )
+        if not target_reply:
+            raise HTTPException(404, "Mensagem citada não encontrada nesta conversa.")
+        valid_reply_id = target_reply
+
     agora = utcnow()
     msg = DirectMessage(
         conversation_id=conv.id,
         sender_user_id=sender_user["id"],
         sender_nome=sender_user["nome"],
         content=cleaned,
+        reply_to_message_id=valid_reply_id,
         created_at=agora,
     )
     db.add(msg)
@@ -544,6 +709,8 @@ def listar_mensagens(
     conversation_id: int,
     limit: int = Query(50, ge=1, le=100),
     before: Optional[int] = Query(default=None, ge=1),
+    q: Optional[str] = Query(default=None, max_length=100),
+    somente_anexos: bool = False,
     db=Depends(get_db),
     user: dict = Depends(require_permission("chat:internal_access")),
 ):
@@ -563,6 +730,30 @@ def listar_mensagens(
     conditions = [DirectMessage.conversation_id == conversation_id]
     if before is not None:
         conditions.append(DirectMessage.id < before)
+    if somente_anexos:
+        conditions.append(DirectMessage.deleted_at.is_(None))
+        conditions.append(
+            DirectMessage.id.in_(
+                select(DirectMessageAttachment.message_id).where(
+                    DirectMessageAttachment.conversation_id == conversation_id
+                )
+            )
+        )
+    if q and q.strip():
+        termo = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{termo}%"
+        conditions.append(DirectMessage.deleted_at.is_(None))
+        conditions.append(
+            or_(
+                DirectMessage.content.ilike(pattern, escape="\\"),
+                DirectMessage.id.in_(
+                    select(DirectMessageAttachment.message_id).where(
+                        DirectMessageAttachment.conversation_id == conversation_id,
+                        DirectMessageAttachment.nome_arquivo.ilike(pattern, escape="\\"),
+                    )
+                ),
+            )
+        )
 
     rows = list(db.scalars(
         select(DirectMessage)
@@ -573,10 +764,25 @@ def listar_mensagens(
     has_more = len(rows) > limit
     page_rows = list(reversed(rows[:limit]))
     next_before = page_rows[0].id if has_more and page_rows else None
-    anexos_by_msg = _load_attachments_by_message(db, [item.id for item in page_rows])
+    msg_ids = [item.id for item in page_rows]
+    anexos_by_msg = _load_attachments_by_message(db, msg_ids)
+    replies_by_id = _load_replies_by_message(db, page_rows)
+    reactions_raw_by_msg = _load_reactions_raw(db, msg_ids)
     return ChatMessagePageOut(
         items=[
-            _serialize_message(item, anexos_by_msg.get(item.id, []))
+            _serialize_message(
+                item,
+                anexos_by_msg.get(item.id, []),
+                reply_to=(
+                    replies_by_id.get(item.reply_to_message_id)
+                    if item.reply_to_message_id
+                    else None
+                ),
+                reactions=_to_reaction_summaries(
+                    reactions_raw_by_msg.get(item.id, []),
+                    user["id"],
+                ),
+            )
             for item in page_rows
         ],
         has_more=has_more,
@@ -655,11 +861,9 @@ def enviar_mensagem_rest(
         conversation_id=conversation_id,
         content=body.content,
         anexos=decoded_attachments,
+        reply_to_message_id=body.reply_to_message_id,
     )
-    msg_out = _serialize_message(
-        msg,
-        [ChatAttachmentOut.model_validate(item) for item in saved_attachments],
-    )
+    msg_out = serialize_message_for_ws(db, msg, saved_attachments)
     background.add_task(
         manager.send_to_users,
         participant_ids,
@@ -673,9 +877,414 @@ def enviar_mensagem_rest(
     return msg_out
 
 
+@router.patch(
+    "/conversations/{conversation_id}/messages/{message_id}",
+    response_model=DirectMessageOut,
+)
+def editar_mensagem(
+    conversation_id: int,
+    message_id: int,
+    body: ChatMessageEditIn,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    user: dict = Depends(require_permission("chat:internal_access")),
+):
+    tenant = _tenant(user)
+    participant_ids = get_conversation_participant_ids(
+        db, conversation_id=conversation_id, user_id=user["id"], tenant_key=tenant
+    )
+    if not participant_ids:
+        raise HTTPException(404, "Conversa não encontrada.")
+
+    msg = db.scalar(
+        select(DirectMessage).where(
+            DirectMessage.id == message_id,
+            DirectMessage.conversation_id == conversation_id,
+        )
+    )
+    if not msg:
+        raise HTTPException(404, "Mensagem não encontrada.")
+    if msg.sender_user_id != user["id"]:
+        raise HTTPException(403, "Você só pode editar suas próprias mensagens.")
+    if msg.deleted_at is not None:
+        raise HTTPException(409, "Não é possível editar uma mensagem apagada.")
+    if not body.content:
+        raise HTTPException(422, "O texto da mensagem não pode ficar vazio.")
+
+    msg.content = body.content
+    msg.edited_at = utcnow()
+    db.commit()
+    db.refresh(msg)
+
+    anexos = _load_attachments_by_message(db, [msg.id]).get(msg.id, [])
+    replies = _load_replies_by_message(db, [msg])
+    reactions_raw = _load_reactions_raw(db, [msg.id]).get(msg.id, [])
+    msg_out = _serialize_message(
+        msg,
+        anexos,
+        reply_to=replies.get(msg.reply_to_message_id) if msg.reply_to_message_id else None,
+        reactions=_to_reaction_summaries(reactions_raw, user["id"]),
+    )
+    background.add_task(
+        manager.send_to_users,
+        participant_ids,
+        {
+            "tipo": "dm_edited",
+            "type": "dm_edited",
+            "conversation_id": conversation_id,
+            "message": msg_out.model_dump(mode="json"),
+        },
+    )
+    return msg_out
+
+
+@router.delete(
+    "/conversations/{conversation_id}/messages/{message_id}",
+    response_model=DirectMessageOut,
+)
+def apagar_mensagem(
+    conversation_id: int,
+    message_id: int,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    user: dict = Depends(require_permission("chat:internal_access")),
+):
+    tenant = _tenant(user)
+    participant_ids = get_conversation_participant_ids(
+        db, conversation_id=conversation_id, user_id=user["id"], tenant_key=tenant
+    )
+    if not participant_ids:
+        raise HTTPException(404, "Conversa não encontrada.")
+
+    msg = db.scalar(
+        select(DirectMessage).where(
+            DirectMessage.id == message_id,
+            DirectMessage.conversation_id == conversation_id,
+        )
+    )
+    if not msg:
+        raise HTTPException(404, "Mensagem não encontrada.")
+    if msg.sender_user_id != user["id"] and not is_admin_or_master(user):
+        raise HTTPException(403, "Você não tem permissão para apagar esta mensagem.")
+
+    if msg.deleted_at is None:
+        msg.deleted_at = utcnow()
+        msg.content = ""
+        db.execute(
+            delete(DirectMessageAttachment).where(DirectMessageAttachment.message_id == msg.id)
+        )
+        db.execute(
+            delete(DirectMessageReaction).where(DirectMessageReaction.message_id == msg.id)
+        )
+        db.commit()
+        db.refresh(msg)
+
+    msg_out = _serialize_message(msg, [], reply_to=None, reactions=[])
+    background.add_task(
+        manager.send_to_users,
+        participant_ids,
+        {
+            "tipo": "dm_deleted",
+            "type": "dm_deleted",
+            "conversation_id": conversation_id,
+            "message_id": msg.id,
+            "message": msg_out.model_dump(mode="json"),
+        },
+    )
+    return msg_out
+
+
+@router.post(
+    "/conversations/{conversation_id}/messages/{message_id}/reactions",
+    response_model=list[ChatReactionSummaryOut],
+)
+def alternar_reacao(
+    conversation_id: int,
+    message_id: int,
+    body: ChatReactionToggleIn,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    user: dict = Depends(require_permission("chat:internal_access")),
+):
+    tenant = _tenant(user)
+    participant_ids = get_conversation_participant_ids(
+        db, conversation_id=conversation_id, user_id=user["id"], tenant_key=tenant
+    )
+    if not participant_ids:
+        raise HTTPException(404, "Conversa não encontrada.")
+
+    msg = db.scalar(
+        select(DirectMessage).where(
+            DirectMessage.id == message_id,
+            DirectMessage.conversation_id == conversation_id,
+        )
+    )
+    if not msg:
+        raise HTTPException(404, "Mensagem não encontrada.")
+    if msg.deleted_at is not None:
+        raise HTTPException(409, "Não é possível reagir a uma mensagem apagada.")
+
+    existing = db.scalar(
+        select(DirectMessageReaction).where(
+            DirectMessageReaction.message_id == msg.id,
+            DirectMessageReaction.user_id == user["id"],
+            DirectMessageReaction.emoji == body.emoji,
+        )
+    )
+    if existing:
+        db.delete(existing)
+    else:
+        distinct_emojis = db.scalar(
+            select(func.count(func.distinct(DirectMessageReaction.emoji))).where(
+                DirectMessageReaction.message_id == msg.id
+            )
+        ) or 0
+        emoji_already_present = db.scalar(
+            select(DirectMessageReaction.id).where(
+                DirectMessageReaction.message_id == msg.id,
+                DirectMessageReaction.emoji == body.emoji,
+            )
+        )
+        if not emoji_already_present and distinct_emojis >= 12:
+            raise HTTPException(400, "Limite de 12 reações diferentes por mensagem atingido.")
+        db.add(
+            DirectMessageReaction(
+                message_id=msg.id,
+                user_id=user["id"],
+                emoji=body.emoji,
+                created_at=utcnow(),
+            )
+        )
+    db.commit()
+
+    raw_reactions = _load_reactions_raw(db, [msg.id]).get(msg.id, [])
+    background.add_task(
+        manager.send_to_users,
+        participant_ids,
+        {
+            "tipo": "dm_reaction",
+            "type": "dm_reaction",
+            "conversation_id": conversation_id,
+            "message_id": msg.id,
+            "reactions": raw_reactions,
+        },
+    )
+    return _to_reaction_summaries(raw_reactions, user["id"])
+
+
+@router.patch("/groups/{conversation_id}", response_model=ChatConversationOut)
+def renomear_grupo(
+    conversation_id: int,
+    body: ChatGroupUpdateIn,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    user: dict = Depends(require_permission("chat:internal_access")),
+):
+    tenant = _tenant(user)
+    conv = db.scalar(
+        select(ChatConversation)
+        .join(ChatParticipant, ChatParticipant.conversation_id == ChatConversation.id)
+        .where(
+            ChatConversation.id == conversation_id,
+            ChatConversation.tenant_key == tenant,
+            ChatConversation.type == "GROUP",
+            ChatParticipant.user_id == user["id"],
+        )
+    )
+    if not conv:
+        raise HTTPException(404, "Grupo não encontrado.")
+
+    conv.name = body.name
+    db.commit()
+
+    participant_ids = list(
+        db.scalars(select(ChatParticipant.user_id).where(ChatParticipant.conversation_id == conv.id))
+    )
+    background.add_task(
+        manager.send_to_users,
+        participant_ids,
+        {
+            "tipo": "chat_group_updated",
+            "type": "chat_group_updated",
+            "conversation_id": conv.id,
+            "action": "renamed",
+            "name": conv.name,
+        },
+    )
+    deptos_by_key = {d.chave: d for d in db.scalars(select(Department))}
+    roles_by_key = {r.chave: r for r in db.scalars(select(Role))}
+    return _hydrate_conversation(
+        db, conv, user["id"], deptos_by_key=deptos_by_key, roles_by_key=roles_by_key
+    )
+
+
+@router.post("/groups/{conversation_id}/members", response_model=ChatConversationOut)
+def adicionar_membros_grupo(
+    conversation_id: int,
+    body: ChatGroupMembersIn,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    user: dict = Depends(require_permission("chat:internal_access")),
+):
+    tenant = _tenant(user)
+    conv = db.scalar(
+        select(ChatConversation)
+        .join(ChatParticipant, ChatParticipant.conversation_id == ChatConversation.id)
+        .where(
+            ChatConversation.id == conversation_id,
+            ChatConversation.tenant_key == tenant,
+            ChatConversation.type == "GROUP",
+            ChatParticipant.user_id == user["id"],
+        )
+    )
+    if not conv:
+        raise HTTPException(404, "Grupo não encontrado.")
+
+    allowed_roles = _internal_chat_role_keys(db)
+    valid_users = list(db.scalars(
+        select(User).where(
+            User.id.in_(body.participant_ids),
+            User.ativo.is_(True),
+            User.tenant_key == tenant,
+            User.papel.in_(allowed_roles),
+        )
+    ))
+    if len(valid_users) != len(body.participant_ids):
+        raise HTTPException(400, "Um ou mais participantes são inválidos ou não pertencem à equipe interna.")
+
+    existing_ids = set(
+        db.scalars(select(ChatParticipant.user_id).where(ChatParticipant.conversation_id == conv.id))
+    )
+    agora = utcnow()
+    for uid in body.participant_ids:
+        if uid not in existing_ids:
+            db.add(
+                ChatParticipant(
+                    conversation_id=conv.id,
+                    user_id=uid,
+                    joined_at=agora,
+                    last_read_at=None,
+                )
+            )
+            existing_ids.add(uid)
+    db.commit()
+
+    background.add_task(
+        manager.send_to_users,
+        list(existing_ids),
+        {
+            "tipo": "chat_group_updated",
+            "type": "chat_group_updated",
+            "conversation_id": conv.id,
+            "action": "members_added",
+        },
+    )
+    deptos_by_key = {d.chave: d for d in db.scalars(select(Department))}
+    roles_by_key = {r.chave: r for r in db.scalars(select(Role))}
+    return _hydrate_conversation(
+        db, conv, user["id"], deptos_by_key=deptos_by_key, roles_by_key=roles_by_key
+    )
+
+
+def _remove_group_member(
+    db,
+    *,
+    conversation_id: int,
+    member_user_id: int,
+    actor: dict,
+    background: BackgroundTasks,
+) -> dict:
+    tenant = _tenant(actor)
+    conv = db.scalar(
+        select(ChatConversation)
+        .join(ChatParticipant, ChatParticipant.conversation_id == ChatConversation.id)
+        .where(
+            ChatConversation.id == conversation_id,
+            ChatConversation.tenant_key == tenant,
+            ChatConversation.type == "GROUP",
+            ChatParticipant.user_id == actor["id"],
+        )
+    )
+    if not conv:
+        raise HTTPException(404, "Grupo não encontrado.")
+
+    is_self = member_user_id == actor["id"]
+    if not is_self and conv.created_by_user_id != actor["id"] and not is_admin_or_master(actor):
+        raise HTTPException(403, "Somente o criador do grupo ou um administrador pode remover outros membros.")
+
+    target_part = db.scalar(
+        select(ChatParticipant).where(
+            ChatParticipant.conversation_id == conv.id,
+            ChatParticipant.user_id == member_user_id,
+        )
+    )
+    if not target_part:
+        raise HTTPException(404, "Participante não encontrado neste grupo.")
+
+    notify_ids = list(
+        db.scalars(select(ChatParticipant.user_id).where(ChatParticipant.conversation_id == conv.id))
+    )
+    db.delete(target_part)
+    db.flush()
+
+    remaining_count = db.scalar(
+        select(func.count()).select_from(ChatParticipant).where(ChatParticipant.conversation_id == conv.id)
+    ) or 0
+    if remaining_count == 0:
+        db.delete(conv)
+    db.commit()
+
+    background.add_task(
+        manager.send_to_users,
+        notify_ids,
+        {
+            "tipo": "chat_group_updated",
+            "type": "chat_group_updated",
+            "conversation_id": conversation_id,
+            "action": "member_removed",
+            "removed_user_id": member_user_id,
+        },
+    )
+    return {"ok": True, "removed_user_id": member_user_id, "remaining_members": remaining_count}
+
+
+@router.delete("/groups/{conversation_id}/members/{member_user_id}")
+def remover_membro_grupo(
+    conversation_id: int,
+    member_user_id: int,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    user: dict = Depends(require_permission("chat:internal_access")),
+):
+    return _remove_group_member(
+        db,
+        conversation_id=conversation_id,
+        member_user_id=member_user_id,
+        actor=user,
+        background=background,
+    )
+
+
+@router.post("/groups/{conversation_id}/leave")
+def sair_do_grupo(
+    conversation_id: int,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    user: dict = Depends(require_permission("chat:internal_access")),
+):
+    return _remove_group_member(
+        db,
+        conversation_id=conversation_id,
+        member_user_id=user["id"],
+        actor=user,
+        background=background,
+    )
+
+
 @router.post("/conversations/{conversation_id}/read")
 def marcar_como_lida(
     conversation_id: int,
+    background: BackgroundTasks,
     db=Depends(get_db),
     user: dict = Depends(require_permission("chat:internal_access")),
 ):
@@ -691,9 +1300,31 @@ def marcar_como_lida(
     )
     if not participant:
         raise HTTPException(404, "Conversa não encontrada.")
-    participant.last_read_at = utcnow()
+    agora = utcnow()
+    participant.last_read_at = agora
+    other_ids = list(
+        db.scalars(
+            select(ChatParticipant.user_id).where(
+                ChatParticipant.conversation_id == conversation_id,
+                ChatParticipant.user_id != user["id"],
+            )
+        )
+    )
     db.commit()
-    return {"ok": True}
+    iso_read = agora.replace(tzinfo=dt.timezone.utc).isoformat()
+    if other_ids:
+        background.add_task(
+            manager.send_to_users,
+            other_ids,
+            {
+                "tipo": "dm_read",
+                "type": "dm_read",
+                "conversation_id": conversation_id,
+                "user_id": user["id"],
+                "last_read_at": iso_read,
+            },
+        )
+    return {"ok": True, "last_read_at": iso_read}
 
 
 @router.post(

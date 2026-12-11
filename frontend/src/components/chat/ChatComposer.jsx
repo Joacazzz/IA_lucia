@@ -5,12 +5,16 @@ import { MAX_CHAT_FILES, fileIcon, fmtBytes } from "./constants";
 export default function ChatComposer({
   conversationId,
   conversationName,
+  userId,
   draft,
   onDraftChange,
+  replyTo,
+  onCancelReply,
   pendingFiles,
   onAddFiles,
   onRemoveFile,
   sending,
+  onTypingChange,
   onSubmit,
 }) {
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -19,10 +23,26 @@ export default function ChatComposer({
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
   const emojiWrapRef = useRef(null);
+  const typingTimerRef = useRef(null);
+  const isTypingSentRef = useRef(false);
 
   useEffect(() => {
     setEmojiOpen(false);
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    isTypingSentRef.current = false;
   }, [conversationId]);
+
+  useEffect(() => {
+    if (replyTo) inputRef.current?.focus();
+  }, [replyTo]);
+
+  useEffect(() => () => {
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    if (isTypingSentRef.current) {
+      isTypingSentRef.current = false;
+      onTypingChange?.(false);
+    }
+  }, [onTypingChange]);
 
   useEffect(() => {
     if (!emojiOpen) return undefined;
@@ -42,6 +62,29 @@ export default function ChatComposer({
     };
   }, [emojiOpen]);
 
+  function notifyTyping(textValue) {
+    if (!onTypingChange) return;
+    const hasText = Boolean(textValue.trim());
+    if (hasText && !isTypingSentRef.current) {
+      isTypingSentRef.current = true;
+      onTypingChange(true);
+    }
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    if (!hasText) {
+      if (isTypingSentRef.current) {
+        isTypingSentRef.current = false;
+        onTypingChange(false);
+      }
+      return;
+    }
+    typingTimerRef.current = setTimeout(() => {
+      if (isTypingSentRef.current) {
+        isTypingSentRef.current = false;
+        onTypingChange(false);
+      }
+    }, 2500);
+  }
+
   function inserirEmoji(emoji) {
     const el = inputRef.current;
     if (!el) {
@@ -52,6 +95,7 @@ export default function ChatComposer({
     const end = el.selectionEnd ?? draft.length;
     const next = draft.slice(0, start) + emoji + draft.slice(end);
     onDraftChange(next);
+    notifyTyping(next);
     requestAnimationFrame(() => {
       el.focus();
       const pos = start + emoji.length;
@@ -62,11 +106,38 @@ export default function ChatComposer({
   function handleSubmit(event) {
     event?.preventDefault();
     setEmojiOpen(false);
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    if (isTypingSentRef.current) {
+      isTypingSentRef.current = false;
+      onTypingChange?.(false);
+    }
     onSubmit();
   }
 
   return (
     <div className="chat-composer-wrap">
+      {replyTo && (
+        <div className="chat-composer-reply">
+          <div className="chat-composer-reply-text">
+            <strong>
+              Respondendo a {replyTo.sender_user_id === userId ? "você" : replyTo.sender_nome}
+            </strong>
+            <span>
+              {replyTo.content
+                || (replyTo.anexos?.length ? `📎 ${replyTo.anexos.length} anexo(s)` : "Mensagem")}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="chat-pending-rm"
+            aria-label="Cancelar resposta"
+            onClick={onCancelReply}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {pendingFiles.length > 0 && (
         <div className="chat-pending-files">
           {pendingFiles.map((file) => (
@@ -142,7 +213,11 @@ export default function ChatComposer({
           maxLength={4000}
           placeholder={`Mensagem para ${conversationName}… (Enter envia, Shift+Enter quebra linha, Ctrl+V cola imagem)`}
           value={draft}
-          onChange={(e) => onDraftChange(e.target.value)}
+          onChange={(e) => {
+            const val = e.target.value;
+            onDraftChange(val);
+            notifyTyping(val);
+          }}
           onPaste={(e) => {
             const files = Array.from(e.clipboardData?.files || []);
             if (files.length > 0) {
@@ -151,6 +226,10 @@ export default function ChatComposer({
             }
           }}
           onKeyDown={(e) => {
+            if (e.key === "Escape" && replyTo) {
+              onCancelReply();
+              return;
+            }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               handleSubmit();
