@@ -1,0 +1,305 @@
+import { useEffect, useState } from "react";
+import { api } from "../../api";
+import Modal from "../Modal";
+import { useToast } from "../Toasts";
+import { priorityBadgeClass } from "./constants";
+
+export default function NewProtocolModal({ deptos, user, isAdmin, onClose, onCreated }) {
+  const toast = useToast();
+  const [f, setF] = useState({
+    departamento_origem_chave: user?.departamento_chave || "",
+    departamento_chave: "",
+    departamento_proximo_chave: "",
+    descricao: "",
+    prioridade: "normal",
+    critico: false,
+  });
+  const [modelos, setModelos] = useState([]);
+  const [selectedModeloId, setSelectedModeloId] = useState("");
+  const [formValues, setFormValues] = useState({});
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState("");
+  const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
+
+  const isOwnUserWithoutSector = user?.papel === "user" && !user?.departamento_chave;
+
+  useEffect(() => {
+    setSelectedModeloId("");
+    setFormValues({});
+    if (!f.departamento_chave) {
+      setModelos([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    api.get(`/protocolos/modelos?departamento=${encodeURIComponent(f.departamento_chave)}`, { signal: ctrl.signal })
+      .then(setModelos)
+      .catch(() => {
+        if (!ctrl.signal.aborted) setModelos([]);
+      });
+    return () => ctrl.abort();
+  }, [f.departamento_chave]);
+
+  const activeModelo = modelos.find((m) => String(m.id) === String(selectedModeloId)) || null;
+
+  function selecionarModelo(idStr) {
+    setSelectedModeloId(idStr);
+    setFormValues({});
+    const tpl = modelos.find((m) => String(m.id) === String(idStr));
+    if (tpl) {
+      setF((prev) => ({
+        ...prev,
+        prioridade: tpl.prioridade || "normal",
+        critico: tpl.prioridade === "critica",
+      }));
+    } else {
+      setF((prev) => ({ ...prev, prioridade: "normal", critico: false }));
+    }
+  }
+
+  async function salvar() {
+    if ((!isOwnUserWithoutSector && !f.departamento_origem_chave) || !f.departamento_chave) {
+      return setErr("Selecione os departamentos necessários.");
+    }
+    if (!activeModelo && !f.descricao.trim()) {
+      return setErr("Informe a descrição da solicitação.");
+    }
+    if (activeModelo) {
+      const missing = (activeModelo.campos || [])
+        .filter((c) => c.required && !String(formValues[c.key] ?? "").trim())
+        .map((c) => c.label);
+      if (missing.length > 0) {
+        return setErr(`Preencha os campos obrigatórios: ${missing.join(", ")}.`);
+      }
+    }
+    if (
+      (f.departamento_origem_chave && f.departamento_origem_chave === f.departamento_chave)
+      || (f.departamento_proximo_chave && f.departamento_proximo_chave === f.departamento_origem_chave)
+      || (f.departamento_proximo_chave && f.departamento_proximo_chave === f.departamento_chave)
+    ) {
+      return setErr("Origem, destino e próximo setor devem ser diferentes.");
+    }
+    setSaving(true);
+    setErr("");
+    try {
+      const payload = {
+        ...f,
+        modelo_id: activeModelo ? activeModelo.id : null,
+        dados_formulario: activeModelo ? formValues : {},
+      };
+      if (!isAdmin && !isOwnUserWithoutSector) delete payload.departamento_origem_chave;
+      if (!payload.departamento_origem_chave) delete payload.departamento_origem_chave;
+      const p = await api.post("/protocolos", payload);
+      toast(`Protocolo ${p.numero} criado`);
+      onCreated();
+    } catch (e) {
+      setErr(e.message);
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="Novo protocolo"
+      onClose={onClose}
+      footer={<>
+        <button className="btn btn-ghost btn-sm" onClick={onClose}>Cancelar</button>
+        <button className="btn btn-primary btn-sm" onClick={salvar} disabled={saving}>
+          {saving ? "Criando…" : "Criar protocolo"}
+        </button>
+      </>}
+    >
+      {err && <div className="login-err" style={{ marginBottom: 14 }}>{err}</div>}
+      {isAdmin ? (
+        <div className="fg">
+          <label className="fl">Departamento de origem *</label>
+          <select
+            className="fs"
+            value={f.departamento_origem_chave}
+            onChange={(event) => {
+              const departamento_origem_chave = event.target.value;
+              setF((previous) => ({
+                ...previous,
+                departamento_origem_chave,
+                departamento_chave: previous.departamento_chave === departamento_origem_chave ? "" : previous.departamento_chave,
+                departamento_proximo_chave: previous.departamento_proximo_chave === departamento_origem_chave
+                  ? ""
+                  : previous.departamento_proximo_chave,
+              }));
+            }}
+          >
+            <option value="">Selecione…</option>
+            {deptos.map((d) => <option key={d.chave} value={d.chave}>{d.icone} {d.nome}</option>)}
+          </select>
+        </div>
+      ) : (
+        <div className="fg">
+          <label className="fl">Departamento de origem</label>
+          <div className="fi" aria-readonly="true">
+            {deptos.find((d) => d.chave === f.departamento_origem_chave)?.nome || "Não informado"}
+          </div>
+        </div>
+      )}
+
+      <div className="fg">
+        <label className="fl">Departamento de destino *</label>
+        <select
+          className="fs"
+          value={f.departamento_chave}
+          onChange={(event) => {
+            const departamento_chave = event.target.value;
+            setF((previous) => ({
+              ...previous,
+              departamento_chave,
+              departamento_proximo_chave: previous.departamento_proximo_chave === departamento_chave
+                ? ""
+                : previous.departamento_proximo_chave,
+            }));
+          }}
+        >
+          <option value="">Selecione…</option>
+          {deptos
+            .filter((d) => d.chave !== f.departamento_origem_chave)
+            .map((d) => <option key={d.chave} value={d.chave}>{d.icone} {d.nome}</option>)}
+        </select>
+      </div>
+
+      {modelos.length > 0 && (
+        <div className="fg">
+          <label className="fl" htmlFor="proto-modelo">Modelo do setor (opcional)</label>
+          <select
+            id="proto-modelo"
+            className="fs"
+            value={selectedModeloId}
+            onChange={(e) => selecionarModelo(e.target.value)}
+          >
+            <option value="">Solicitação livre (sem modelo)</option>
+            {modelos.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.nome}
+                {m.sla_horas ? ` · SLA ${m.sla_horas}h úteis` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {activeModelo && (
+        <div className="card" style={{ padding: "12px 14px", marginBottom: 14, background: "var(--bg3)" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+            <strong style={{ fontSize: 13 }}>{activeModelo.nome}</strong>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <span className={`badge ${priorityBadgeClass(activeModelo.prioridade)}`}>
+                <span className="bd" />
+                Prioridade {(activeModelo.prioridade || "normal").toUpperCase()}
+              </span>
+              {activeModelo.sla_horas && (
+                <span className="badge b-grn">
+                  <span className="bd" />
+                  SLA {activeModelo.sla_horas}h úteis
+                </span>
+              )}
+            </div>
+          </div>
+          {activeModelo.descricao && (
+            <div className="form-hint" style={{ marginBottom: 10 }}>{activeModelo.descricao}</div>
+          )}
+          {(activeModelo.campos || []).map((campo) => (
+            <div className="fg" key={campo.key}>
+              <label className="fl" htmlFor={`tpl-${campo.key}`}>
+                {campo.label}{campo.required ? " *" : ""}
+              </label>
+              {campo.type === "select" ? (
+                <select
+                  id={`tpl-${campo.key}`}
+                  className="fs"
+                  required={campo.required}
+                  value={formValues[campo.key] ?? ""}
+                  onChange={(e) => setFormValues((cur) => ({ ...cur, [campo.key]: e.target.value }))}
+                >
+                  <option value="">Selecione…</option>
+                  {(campo.options || []).map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              ) : campo.type === "textarea" ? (
+                <textarea
+                  id={`tpl-${campo.key}`}
+                  className="ft"
+                  style={{ minHeight: 64 }}
+                  placeholder={campo.placeholder || ""}
+                  value={formValues[campo.key] ?? ""}
+                  onChange={(e) => setFormValues((cur) => ({ ...cur, [campo.key]: e.target.value }))}
+                />
+              ) : (
+                <input
+                  id={`tpl-${campo.key}`}
+                  className="fi"
+                  type={campo.type === "number" ? "number" : campo.type === "date" ? "date" : "text"}
+                  placeholder={campo.placeholder || ""}
+                  value={formValues[campo.key] ?? ""}
+                  onChange={(e) => setFormValues((cur) => ({ ...cur, [campo.key]: e.target.value }))}
+                />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="fg">
+        <label className="fl">Próximo setor (opcional)</label>
+        <select className="fs" value={f.departamento_proximo_chave} onChange={set("departamento_proximo_chave")}>
+          <option value="">Sem segunda etapa</option>
+          {deptos
+            .filter((d) => d.chave !== f.departamento_origem_chave && d.chave !== f.departamento_chave)
+            .map((d) => <option key={d.chave} value={d.chave}>{d.icone} {d.nome}</option>)}
+        </select>
+      </div>
+
+      <div className="fg">
+        <label className="fl">{activeModelo ? "Observações adicionais (opcional)" : "Descrição *"}</label>
+        <textarea
+          className="ft"
+          placeholder={activeModelo ? "Complemente se necessário (os campos do modelo já serão incluídos)…" : "Descreva detalhadamente…"}
+          value={f.descricao}
+          onChange={set("descricao")}
+        />
+      </div>
+
+      <div className="fg">
+        <label className="fl" htmlFor="proto-prioridade">Prioridade</label>
+        <select
+          id="proto-prioridade"
+          className="fs"
+          value={f.prioridade}
+          onChange={(e) => {
+            const prioridade = e.target.value;
+            setF((prev) => ({
+              ...prev,
+              prioridade,
+              critico: prioridade === "critica" ? true : prev.critico,
+            }));
+          }}
+        >
+          <option value="baixa">Baixa</option>
+          <option value="normal">Normal</option>
+          <option value="alta">Alta</option>
+          <option value="critica">Crítica (exige aprovação para encerrar)</option>
+        </select>
+      </div>
+
+      <label className="role-permission" style={{ paddingTop: 2 }}>
+        <input
+          type="checkbox"
+          checked={f.critico}
+          onChange={(event) => setF((previous) => ({ ...previous, critico: event.target.checked }))}
+        />
+        <span>
+          <strong>Protocolo crítico</strong>
+          <span className="form-hint" style={{ display: "block", marginTop: 2 }}>
+            Exige aprovação humana antes de ser concluído ou cancelado.
+          </span>
+        </span>
+      </label>
+    </Modal>
+  );
+}
