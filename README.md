@@ -11,37 +11,49 @@ e um painel em **React + Vite**, com comunicação bidirecional via **WebSocket*
 
 ## Principais funcionalidades
 
-- **Protocolos entre departamentos e modelos por setor**: abertura com origem,
-  destino e próximo setor opcional, prioridade (`baixa`, `normal`, `alta`,
-  `critica`), modelos de formulário configuráveis por setor (`protocolo_modelos`),
-  priorização dos protocolos do setor do usuário Admin/Master no topo da fila,
-  arquivamento de protocolos resolvidos/cancelados, exportação CSV e abertura de
+- **Protocolos entre departamentos, modelos, anexos e filtros avançados**:
+  abertura com origem, destino e próximo setor opcional, prioridade (`baixa`,
+  `normal`, `alta`, `critica`), envio de até 5 **anexos já na abertura**
+  (PDF/imagens, upload ou `Ctrl+V`), modelos de formulário configuráveis por
+  setor (`protocolo_modelos`), **filtros avançados** (prioridade, responsável,
+  sem atribuição, modelo e período), priorização do setor do Admin/Master no
+  topo da fila, **atribuição automática por menor carga** configurável por setor
+  (`auto_atribuicao`), arquivamento de encerrados, exportação CSV e abertura de
   múltiplos protocolos simultâneos em janelas.
-- **Comentários com menções e anexos**: histórico imutável e auditável,
-  comentários internos com `@menções` (persistidas na aba **Menções**) e envio
-  de arquivos **PDF e imagens** (upload ou `Ctrl+V`) com pré-visualização em
-  modal.
+- **Comentários com menções, anexos e pesquisa de satisfação (CSAT)**: histórico
+  imutável e auditável, comentários internos com `@menções` (persistidas na aba
+  **Menções**), anexos PDF/imagem com pré-visualização em modal e **avaliação
+  CSAT (1–5 estrelas + comentário)** pelo solicitante após resolução, alimentando
+  métricas de satisfação no Dashboard.
 - **Central de Notificações persistida**: notificações individuais no banco
-  (`notificacoes`) para eventos de SLA, atribuição, encaminhamento de setor e
-  menções, com filtro por tipo/não lidas e marcação individual ou em lote.
-- **Chat interno (substituto ao WhatsApp da equipe)**:
+  (`notificacoes`) para eventos de SLA, atribuição (manual ou automática),
+  encaminhamento de setor, menções e avaliações CSAT, com filtro por tipo/não
+  lidas e marcação individual ou em lote.
+- **Chat interno 2.0 (substituto ao WhatsApp da equipe)**:
   - Diretório de contatos pesquisável por nome, e-mail ou setor (`GET /chat/contacts`)
     com indicador de presença ao vivo (`ONLINE`, `OCUPADO`, `OFFLINE`).
   - Conversas diretas 1:1 sem duplicidade (`POST /chat/direct/{target_user_id}`).
-  - Criação de grupos rápidos entre setores sem depender de permissão de admin
-    (`POST /chat/groups`).
-  - Entrega instantânea via WebSocket (`dm_send`), paginação por cursor (`before`),
+  - **Gestão completa de grupos**: criação rápida entre setores (`POST /chat/groups`),
+    renomeação (`PATCH /chat/groups/{id}`), adição/remoção de participantes e
+    saída do grupo (`GroupSettingsModal`).
+  - **Mensagens ricas em tempo real**: entrega via WebSocket (`dm_send`),
+    **reply/citação** de mensagens, **edição** (`edited_at`), **exclusão
+    soft-delete** (`deleted_at`), **reações com emojis** (toggle + picker rápido),
+    indicador **"digitando..."** ao vivo (`dm_typing`), **confirmação de leitura
+    (`✓`/`✓✓`)** em tempo real (`dm_read`), paginação por cursor (`before`),
+    **busca dentro da conversa** (texto, nome de arquivo e filtro *Só anexos*),
     seletor de emojis, envio e pré-visualização de **anexos** (PDF, imagens, TXT,
     CSV, DOCX, XLSX, PPTX — até 5 MB por arquivo), badge de não lidas, toast e
     alerta sonoro.
   - **Converter em Protocolo**: transforma uma ou mais mensagens do chat em um
     protocolo oficial já preenchido com o contexto da conversa.
-- **Workflow, SLA em horas úteis e Aprovações (Human-in-the-Loop)**: estados de
-  workflow (`ABERTO`, `AGUARDANDO_DADO`, `EM_EXECUCAO`, `BLOQUEADO`, `CONCLUIDO`),
-  cálculo de SLA em **horas úteis** considerando calendário de feriados
-  (`feriados`, com seed de feriados nacionais recorrentes), alertas preventivos
-  de vencimento/estagnação (via worker em background e webhook HMAC opcional) e
-  fila de aprovações para ações sensíveis.
+- **Workflow, SLA em horas úteis com pausa automática e Aprovações (Human-in-the-Loop)**:
+  estados de workflow (`ABERTO`, `AGUARDANDO_DADO`, `EM_EXECUCAO`, `BLOQUEADO`,
+  `CONCLUIDO`), cálculo de SLA em **horas úteis** considerando expediente do
+  setor e calendário de feriados (`feriados`), **pausa automática de SLA** nos
+  estados `AGUARDANDO_DADO` e `BLOQUEADO` (com prorrogação exata em horas úteis
+  ao retomar), alertas preventivos de vencimento/estagnação (via worker em
+  background e webhook HMAC opcional) e fila de aprovações para ações sensíveis.
 - **Autenticação segura, cadastro moderado e recuperação de senha por e-mail**:
   - Login com JWT (`HS256`), `auth_version` para revogação imediata de sessões e
     rate-limit persistido no banco (`login_attempts`).
@@ -63,9 +75,10 @@ e um painel em **React + Vite**, com comunicação bidirecional via **WebSocket*
   presença (*disponível*, *ausente*, *volto já*, *horário de almoço*, *em reunião*,
   *home office*), identificação clara do setor e gestão completa dos setores,
   modelos de protocolo e feriados.
-- **Dashboard e interface responsiva**: gráficos vivos de volume, status, atrasos
-  e tempo médio de resolução, tema claro suave e tema escuro, além de relógio ao
-  vivo no cabeçalho.
+- **Dashboard e interface responsiva**: gráficos vivos de volume, status, atrasos,
+  tempo médio de resolução e **satisfação CSAT (média global, % satisfeitos e
+  nota por setor)**, tema claro suave e tema escuro, além de relógio ao vivo no
+  cabeçalho.
 
 ## Requisitos
 
@@ -81,30 +94,32 @@ app/
 ├── api/routers/            # endpoints FastAPI:
 │   ├── aprovacoes.py       # aprovações human-in-the-loop e regras/scan de workflow/SLA
 │   ├── auth.py             # login, auto-cadastro, perfil (/auth/me), troca e recuperação de senha, ws-ticket
-│   ├── chat.py             # chat interno (contatos, DM, grupos, mensagens, anexos e conversão)
-│   ├── dashboard.py        # métricas operacionais e SLA
-│   ├── departamentos.py    # gestão de setores, modelos de protocolo e calendário de feriados
+│   ├── chat.py             # chat interno 2.0 (contatos, DM, grupos, replies, edições, reações, busca, anexos e conversão)
+│   ├── dashboard.py        # métricas operacionais, SLA e CSAT
+│   ├── departamentos.py    # gestão de setores, auto-atribuição, modelos de protocolo e feriados
 │   ├── memoria.py          # memória contextual, snapshots e auditoria MASTER
 │   ├── notificacoes.py     # central de notificações persistidas e menções
-│   ├── protocolos.py       # fila, workflow, arquivamento, modelos, comentários e anexos
+│   ├── protocolos.py       # fila, filtros avançados, workflow, SLA pausável, CSAT, modelos, comentários e anexos
 │   ├── roles.py            # catálogo de permissões e criação de roles
 │   └── usuarios.py         # gestão e aprovação de usuários com travas RBAC
-├── core/                   # config, middleware HTTP, segurança, RBAC, acesso, SLA útil e workflow
+├── core/                   # config, middleware HTTP, segurança, RBAC, acesso, SLA útil, auto-atribuição e workflow
 ├── db/                     # modelos SQLAlchemy, sessão e seed inicial
 ├── migrations/             # utilitário de migração SQLite -> PostgreSQL
 ├── services/               # WebSocket manager, UserService, MemoryService, EmailService, Notifications e SLA worker
 └── schemas.py              # modelos Pydantic de entrada e saída
-alembic/versions/           # migrações versionadas (0001 a 0017_password_reset_tokens)
+alembic/versions/           # migrações versionadas (0001 a 0020_chat_v2)
+.github/workflows/          # ci.yml (lint, Postgres 17, rollback, smoke test, Docker, CI Gate) e cd.yml (deploy pós-CI)
 frontend/
+├── nginx.conf              # roteamento SPA (fallback /index.html) e headers de segurança em produção
 └── src/
     ├── components/         # LoginPage, Modal, AttachmentPreviewModal, Toasts, ThemeToggle, ChartWidget
-    │   ├── chat/           # ChatSidebar, ChatMessageList, ChatComposer, EmojiPickerPopover, modais e constants
-    │   └── protocolos/     # ProtocolTable, ProtocolDetail, ProtocolWorkflowPanel, ProtocolHistorySection, NewProtocolModal e constants
+    │   ├── chat/           # ChatSidebar, ChatMessageList, ChatComposer, EmojiPickerPopover, GroupSettingsModal, modais e constants
+    │   └── protocolos/     # ProtocolTable, ProtocolFiltersBar, ProtocolDetail, ProtocolWorkflowPanel, ProtocolHistorySection, ProtocolCsatBox, NewProtocolModal e constants
     ├── hooks/              # useRealtime (WebSocket com reconexão)
     └── pages/              # Dashboard, Protocolos, Chat, Aprovacoes, Memoria,
                             # Usuarios, Departamentos, Roles, Mencoes, Notificacoes, Perfil
 tests/
-├── api/                    # testes de endpoints, chat, anexos, cadastro, reset de senha, SLA, notificações, segurança e config
+├── api/                    # testes de endpoints, chat 2.0, anexos, cadastro, reset de senha, SLA/pausa, auto-atribuição, CSAT, notificações, segurança e config
 ├── migrations/             # testes do Alembic e do importador SQLite -> PostgreSQL
 └── rbac/                   # testes da matriz de roles e das 4 travas de serviço
 ```
@@ -181,7 +196,7 @@ Com a API em execução:
 - Documentação interativa: <http://localhost:8000/docs>
 - Verificação de saúde: <http://localhost:8000/health>
 
-`alembic upgrade head` aplica todas as revisões até `0017_password_reset_tokens`.
+`alembic upgrade head` aplica todas as revisões até `0020_chat_v2`.
 No startup, o seed cria os setores padrão (`suporte`, `rh`, `financeiro`, `obras`,
 `juridico`, `ouvidoria`, `compras`, `ti`, `dev`), os feriados nacionais padrão,
 modelos iniciais de protocolo, as roles de sistema e o usuário `MASTER` inicial
@@ -320,14 +335,21 @@ aplica **4 travas obrigatórias**:
   aos setores `ti` ou `dev` e bloqueia concessão de permissões superiores às do
   próprio ator.
 
-## Protocolos, modelos, anexos, arquivamento e SLA
+## Protocolos, modelos, anexos, SLA pausável, auto-atribuição e CSAT
 
-- Solicitações são abertas entre departamentos diferentes, com suporte a um
-  segundo setor encadeado (`departamento_proximo_chave`). Ao concluir a etapa
-  atual, o protocolo reabre automaticamente para o próximo setor.
+- Solicitações são abertas entre departamentos diferentes (com suporte a até 5
+  anexos PDF/imagem já na abertura) e segundo setor encadeado
+  (`departamento_proximo_chave`). Ao concluir a etapa atual, o protocolo reabre
+  automaticamente para o próximo setor.
+- A listagem (`GET /protocolos`) suporta **filtros avançados** por `prioridade`,
+  `responsavel_id` (`0` = sem atribuição), `modelo_id`, período (`criado_de` e
+  `criado_ate`), atrasados e busca textual — refletidos também na exportação CSV.
 - Cada setor pode cadastrar **modelos de protocolo** (`protocolo_modelos`) com
   campos estruturados (`text`, `textarea`, `select`, `number`, `date`), prioridade
-  e SLA próprio em horas úteis.
+  e SLA próprio em horas úteis, além de ativar a **atribuição automática por menor
+  carga** (`auto_atribuicao`), que escolhe automaticamente o operador disponível
+  (`disponivel` ou `home_office`) com menos protocolos ativos na abertura e no
+  encaminhamento.
 - Na tela de **Protocolos**, contas `ADMIN`/`MASTER` veem primeiro os protocolos
   ligados ao seu próprio setor e, abaixo, os demais setores.
 - Protocolos em estado **Resolvido** ou **Cancelado** podem ser arquivados e
@@ -336,10 +358,14 @@ aplica **4 travas obrigatórias**:
 - Comentários suportam `@menções` de usuários dos setores envolvidos e aceitam
   até 5 anexos em **PDF e imagem** (`PNG`, `JPEG`, `WEBP`, `GIF`, máx. 5 MB cada).
 - O SLA é calculado em **horas úteis** (desconsiderando finais de semana e
-  feriados cadastrados na tabela `feriados`) e copiado para novos protocolos no
-  momento da abertura.
+  feriados em `feriados`) e **pausa automaticamente** em `AGUARDANDO_DADO` e
+  `BLOQUEADO` (`sla_paused_at` / `sla_paused_seconds`), prorrogando o vencimento
+  pelo tempo útil pausado ao retomar a execução e evitando alertas falsos.
+- Ao concluir um protocolo como **Resolvido**, o solicitante pode registrar a
+  **avaliação CSAT** (`POST /protocolos/{numero}/avaliacao`, nota 1 a 5 +
+  comentário opcional), consolidada no **Dashboard** (`GET /dashboard/resumo`).
 
-## Chat interno e WebSocket
+## Chat interno 2.0 e WebSocket
 
 ### Endpoints principais do Chat
 
@@ -348,11 +374,17 @@ aplica **4 travas obrigatórias**:
 | `GET /chat/contacts?q=termo` | Busca equipe interna ativa por nome, e-mail ou setor, retornando `is_online` e `online_status` (`ONLINE`, `OCUPADO`, `OFFLINE`). |
 | `POST /chat/direct/{target_user_id}` | Abre ou cria conversa 1:1 sem duplicidade (`dm_key` único por par de usuários e tenant). |
 | `POST /chat/groups` | Cria grupo rápido entre setores com os participantes selecionados. |
-| `GET /chat/conversations` | Lista conversas ordenadas por `last_message_at DESC` com última mensagem e contagem de não lidas. |
-| `GET /chat/conversations/{id}/messages?limit=50&before=...` | Histórico com paginação por cursor (`before`). |
-| `POST /chat/conversations/{id}/messages` | Envio via REST (com suporte a anexos) e broadcast em tempo real. |
+| `PATCH /chat/groups/{id}` | Renomeia um grupo interno. |
+| `POST /chat/groups/{id}/members` | Adiciona novos participantes da equipe interna ao grupo. |
+| `DELETE /chat/groups/{id}/members/{uid}` / `POST /chat/groups/{id}/leave` | Remove um membro (criador/admin) ou permite sair do grupo. |
+| `GET /chat/conversations` | Lista conversas ordenadas por `last_message_at DESC` com última mensagem, `last_read_at` por participante e contagem de não lidas. |
+| `GET /chat/conversations/{id}/messages?limit=50&before=...&q=...&somente_anexos=...` | Histórico com paginação por cursor (`before`), busca textual/por anexo, citações (`reply_to`) e reações agregadas. |
+| `POST /chat/conversations/{id}/messages` | Envio via REST (com suporte a anexos e `reply_to_message_id`) e broadcast em tempo real. |
+| `PATCH /chat/conversations/{id}/messages/{msg_id}` | Edita mensagem própria (`edited_at`) com atualização em tempo real (`dm_edited`). |
+| `DELETE /chat/conversations/{id}/messages/{msg_id}` | Soft-delete de mensagem (autor ou admin/master), limpando anexos/reações (`dm_deleted`). |
+| `POST /chat/conversations/{id}/messages/{msg_id}/reactions` | Alterna reação de emoji na mensagem com broadcast (`dm_reaction`). |
 | `GET /chat/conversations/{id}/attachments/{att_id}` | Visualização ou download (`?download=true`) autenticado de anexos do chat. |
-| `POST /chat/conversations/{id}/read` | Marca a conversa como lida e zera o contador de não lidas. |
+| `POST /chat/conversations/{id}/read` | Marca a conversa como lida, zera não lidas e emite confirmação de leitura (`dm_read`). |
 | `POST /chat/conversations/{id}/convert-protocol` | Converte mensagens selecionadas da conversa em um protocolo oficial e vincula o número às mensagens. |
 
 ### Fluxo WebSocket (`/ws`)
@@ -362,9 +394,12 @@ aplica **4 travas obrigatórias**:
 - O `WSManager` mantém `active_connections: dict[int, list[WebSocket]]` (suportando
   múltiplas abas por usuário), notificando presença (`chat_presence`) ao conectar e
   desconectar.
-- Mensagens `{"type": "dm_send", "conversation_id": ..., "content": "..."}` são
-  validadas quanto à permissão `chat:internal_access` e participação na conversa,
-  persistidas em `direct_messages` e entregues apenas aos participantes.
+- Mensagens `{"type": "dm_send", "conversation_id": ..., "content": "...", "reply_to_message_id": ...}`
+  são validadas quanto à permissão `chat:internal_access` e participação na
+  conversa, persistidas em `direct_messages` e entregues apenas aos participantes.
+- Eventos `dm_typing` (indicador *"digitando..."*), `dm_read` (confirmação de
+  leitura `✓✓`), `dm_edited`, `dm_deleted`, `dm_reaction` e `chat_group_updated`
+  mantêm todas as abas e participantes sincronizados em tempo real.
 
 ## Perfil de usuário e Departamentos
 
@@ -385,28 +420,48 @@ inicialização da API** com o PostgreSQL vazio:
 python -m app.migrations.migrate_sqlite_to_postgres .\lucia.db
 ```
 
-## Testes e build
+## Testes, Lint e CI/CD
 
 Na raiz do projeto, com o ambiente virtual ativo:
 
 ```powershell
+python -m ruff check app tests alembic
 python -m pytest -q
 ```
 
-Para validar o build de produção do frontend:
+Para validar auditoria e build de produção do frontend:
 
 ```powershell
 Set-Location .\frontend
+npm audit --omit=dev --audit-level=high
 npm run build
 ```
+
+### Pipeline automatizado (GitHub Actions)
+
+- **CI ([.github/workflows/ci.yml](./.github/workflows/ci.yml))**: executa em todos
+  os pushes e PRs para `main` com `ruff check`, validação de head único do Alembic,
+  teste de rollback/reaplicação (`alembic downgrade -1 && alembic upgrade head`) e
+  suíte completa `pytest` contra **PostgreSQL 17**, **smoke test** real do Uvicorn
+  (`/health`, `/auth/login`, `/auth/me`, `/auth/forgot-password`), `npm audit`,
+  build Vite, build das imagens Docker (`Dockerfile` e `frontend/Dockerfile`) e o
+  agregador **`CI Gate`** para proteção de branch.
+- **CD ([.github/workflows/cd.yml](./.github/workflows/cd.yml))**: dispara o
+  deploy de produção no Render (`RENDER_DEPLOY_HOOK_URL`) **somente após o CI
+  passar na `main`**, seguido de verificação automática de saúde em
+  `${PRODUCTION_API_URL}/health`.
 
 ## Deploy
 
 Para produção, configure `DATABASE_URL` (PostgreSQL gerenciado), `SECRET_KEY`,
 `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CORS_ORIGINS`, `FRONTEND_URL` e as credenciais
-`SMTP_*` para recuperação de senha. Desative `ENABLE_API_DOCS=false` e ative
-`ENABLE_HSTS=true` atrás de HTTPS. Não utilize as credenciais locais do Compose
-em produção.
+`SMTP_*` para recuperação de senha (veja [render.yaml](./render.yaml)). Desative
+`ENABLE_API_DOCS=false` e ative `ENABLE_HSTS=true` atrás de HTTPS. Não utilize as
+credenciais locais do Compose em produção.
+
+O container do frontend ([frontend/Dockerfile](./frontend/Dockerfile)) inclui
+[frontend/nginx.conf](./frontend/nginx.conf) com fallback SPA (`try_files`) para
+rotas diretas como `/reset-password?token=...`.
 
 Docker e Render iniciam o Uvicorn com `--proxy-headers --forwarded-allow-ips='*'`
 para respeitar o IP encaminhado pelo proxy reverso no rate-limit. Use essa flag
