@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { formatCpf, formatPhone, isValidCpf, onlyDigits } from "../utils";
 import ThemeToggle from "./ThemeToggle";
@@ -13,20 +13,76 @@ const EMPTY_REGISTER = {
   confirmarSenha: "",
 };
 
-export default function LoginPage({ onLogin, theme, onToggleTheme }) {
-  const [mode, setMode] = useState("login");
+const EMPTY_RESET = {
+  token: "",
+  senhaNova: "",
+  confirmarSenha: "",
+};
+
+export function readPasswordResetUrl() {
+  if (typeof window === "undefined") return { isResetPath: false, token: "" };
+  const params = new URLSearchParams(window.location.search);
+  const token = (params.get("token") || "").trim();
+  const pathname = window.location.pathname.replace(/\/+$/, "");
+  return {
+    isResetPath: pathname === "/reset-password",
+    token,
+  };
+}
+
+function clearResetUrl(targetPath = "/") {
+  if (typeof window === "undefined") return;
+  if (window.location.pathname !== targetPath || window.location.search) {
+    window.history.replaceState({}, "", targetPath);
+  }
+}
+
+export default function LoginPage({
+  onLogin,
+  onPasswordReset,
+  onExitResetFlow,
+  initialMode = "login",
+  initialResetToken = "",
+  theme,
+  onToggleTheme,
+}) {
+  const [mode, setMode] = useState(() => (
+    initialMode === "reset" || initialResetToken ? "reset" : initialMode
+  ));
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [cadastro, setCadastro] = useState(EMPTY_REGISTER);
+  const [resetForm, setResetForm] = useState(() => ({
+    ...EMPTY_RESET,
+    token: initialResetToken || "",
+  }));
+  const [tokenFromLink, setTokenFromLink] = useState(() => Boolean(initialResetToken));
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
 
-  function switchMode(nextMode) {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const { isResetPath, token } = readPasswordResetUrl();
+    if (token) {
+      setResetForm((current) => ({ ...current, token: current.token || token }));
+      setTokenFromLink(true);
+      setMode("reset");
+      clearResetUrl("/reset-password");
+    } else if (isResetPath) {
+      setMode("reset");
+    }
+  }, []);
+
+  function switchMode(nextMode, { preserveNotice = false } = {}) {
     if (nextMode === mode) return;
     setMode(nextMode);
     setErro("");
-    setAviso("");
+    if (!preserveNotice) setAviso("");
+    if (nextMode === "login" || nextMode === "register") {
+      clearResetUrl("/");
+      onExitResetFlow?.();
+    }
   }
 
   function setCadastroField(field, formatter) {
@@ -37,6 +93,14 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
     };
   }
 
+  function setResetField(field) {
+    return (event) => {
+      const value = event.target.value;
+      if (field === "token") setTokenFromLink(false);
+      setResetForm((current) => ({ ...current, [field]: value }));
+    };
+  }
+
   async function entrar(e) {
     e.preventDefault();
     setLoading(true);
@@ -44,6 +108,7 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
     setAviso("");
     try {
       const data = await api.login(email.trim(), senha);
+      clearResetUrl("/");
       onLogin(data.access_token, data.user);
     } catch (err) {
       setErro(err.message);
@@ -113,51 +178,130 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
     }
   }
 
+  async function solicitarRecuperacao(e) {
+    e.preventDefault();
+    setErro("");
+    setAviso("");
+    const emailNorm = email.trim();
+    if (!emailNorm) {
+      setErro("Informe o e-mail da sua conta.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await api.forgotPassword(emailNorm);
+      setAviso(
+        data?.mensagem
+        || "Se o e-mail estiver cadastrado e ativo, você receberá as instruções para redefinir sua senha.",
+      );
+    } catch (err) {
+      setErro(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function redefinirSenha(e) {
+    e.preventDefault();
+    setErro("");
+    setAviso("");
+
+    const tokenValue = resetForm.token.trim();
+    if (tokenValue.length < 16) {
+      setErro("Informe o código de recuperação válido enviado para o seu e-mail.");
+      return;
+    }
+    if (resetForm.senhaNova.length < 8) {
+      setErro("A nova senha deve ter pelo menos 8 caracteres.");
+      return;
+    }
+    if (resetForm.senhaNova !== resetForm.confirmarSenha) {
+      setErro("A confirmação não corresponde à nova senha informada.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const data = await api.resetPassword(tokenValue, resetForm.senhaNova);
+      setResetForm(EMPTY_RESET);
+      setTokenFromLink(false);
+      setSenha("");
+      clearResetUrl("/");
+      setMode("login");
+      setAviso(
+        data?.mensagem
+        || "Senha redefinida com sucesso. Faça login com sua nova senha.",
+      );
+      onPasswordReset?.();
+    } catch (err) {
+      setErro(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const isRegister = mode === "register";
+  const isForgot = mode === "forgot";
+  const isReset = mode === "reset";
+  const isRecovery = isForgot || isReset;
+
+  const subtitle = isRegister
+    ? "Crie sua conta para acessar o sistema."
+    : isForgot
+      ? "Informe seu e-mail para receber o link de redefinição de senha."
+      : isReset
+        ? "Defina uma nova senha usando o código enviado para o seu e-mail."
+        : "Organize solicitações internas entre setores.";
+
+  const handleSubmit = isRegister
+    ? cadastrar
+    : isForgot
+      ? solicitarRecuperacao
+      : isReset
+        ? redefinirSenha
+        : entrar;
 
   return (
     <div className="login-wrap">
       <form
         className={`login-card ${isRegister ? "login-card-register" : ""}`}
-        onSubmit={isRegister ? cadastrar : entrar}
+        onSubmit={handleSubmit}
       >
         <div className="login-card-head">
           <div className="login-logo">Lucía</div>
           <ThemeToggle theme={theme} onToggle={onToggleTheme} />
         </div>
-        <div className="login-sub">
-          {isRegister
-            ? "Crie sua conta para acessar o sistema."
-            : "Organize solicitações internas entre setores."}
-        </div>
+        <div className="login-sub">{subtitle}</div>
 
-        <div className="auth-tabs" role="tablist" aria-label="Modo de acesso">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={!isRegister}
-            className={`auth-tab ${!isRegister ? "active" : ""}`}
-            onClick={() => switchMode("login")}
-            disabled={loading}
-          >
-            Entrar
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={isRegister}
-            className={`auth-tab ${isRegister ? "active" : ""}`}
-            onClick={() => switchMode("register")}
-            disabled={loading}
-          >
-            Cadastrar
-          </button>
-        </div>
+        {!isRecovery && (
+          <div className="auth-tabs" role="tablist" aria-label="Modo de acesso">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isRegister}
+              className={`auth-tab ${!isRegister ? "active" : ""}`}
+              onClick={() => switchMode("login")}
+              disabled={loading}
+            >
+              Entrar
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isRegister}
+              className={`auth-tab ${isRegister ? "active" : ""}`}
+              onClick={() => switchMode("register")}
+              disabled={loading}
+            >
+              Cadastrar
+            </button>
+          </div>
+        )}
 
         {erro && <div className="login-err" role="alert">{erro}</div>}
         {aviso && <div className="login-ok" role="status">{aviso}</div>}
 
-        {!isRegister ? (
+        {mode === "login" && (
           <>
             <div className="fg">
               <label className="fl" htmlFor="login-email">E-mail</label>
@@ -173,7 +317,17 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
               />
             </div>
             <div className="fg">
-              <label className="fl" htmlFor="login-password">Senha</label>
+              <div className="auth-field-head">
+                <label className="fl" htmlFor="login-password">Senha</label>
+                <button
+                  type="button"
+                  className="auth-link"
+                  onClick={() => switchMode("forgot")}
+                  disabled={loading}
+                >
+                  Esqueci minha senha
+                </button>
+              </div>
               <input
                 id="login-password"
                 className="fi"
@@ -204,7 +358,148 @@ export default function LoginPage({ onLogin, theme, onToggleTheme }) {
               </button>
             </div>
           </>
-        ) : (
+        )}
+
+        {isForgot && (
+          <>
+            <div className="fg">
+              <label className="fl" htmlFor="forgot-email">E-mail cadastrado</label>
+              <input
+                id="forgot-email"
+                className="fi"
+                type="email"
+                autoComplete="email"
+                placeholder="nome@empresa.com.br"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                autoFocus
+              />
+            </div>
+            <div className="form-hint" style={{ marginBottom: 14 }}>
+              Enviaremos um link e um código temporário para redefinir sua senha.
+            </div>
+            <button
+              className="btn btn-primary"
+              type="submit"
+              disabled={loading}
+              style={{ width: "100%", justifyContent: "center" }}
+            >
+              {loading ? "Enviando…" : "Enviar instruções"}
+            </button>
+            <div className="auth-switch-stack">
+              <div>
+                Já recebeu o código?{" "}
+                <button
+                  type="button"
+                  className="auth-link"
+                  onClick={() => switchMode("reset")}
+                  disabled={loading}
+                >
+                  Informar código e nova senha
+                </button>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  className="auth-link"
+                  onClick={() => switchMode("login")}
+                  disabled={loading}
+                >
+                  Voltar para o login
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {isReset && (
+          <>
+            <div className="fg">
+              <label className="fl" htmlFor="reset-token">Código de recuperação *</label>
+              <input
+                id="reset-token"
+                className="fi"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Cole o código recebido por e-mail"
+                value={resetForm.token}
+                onChange={setResetField("token")}
+                required
+                autoFocus={!tokenFromLink}
+              />
+              {tokenFromLink && (
+                <div className="form-hint">
+                  Código preenchido automaticamente pelo link de recuperação.
+                </div>
+              )}
+            </div>
+            <div className="fg">
+              <label className="fl" htmlFor="reset-password">Nova senha *</label>
+              <input
+                id="reset-password"
+                className="fi"
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={72}
+                placeholder="Mínimo 8 caracteres"
+                value={resetForm.senhaNova}
+                onChange={setResetField("senhaNova")}
+                required
+                autoFocus={tokenFromLink}
+              />
+            </div>
+            <div className="fg">
+              <label className="fl" htmlFor="reset-password-confirm">Confirmar nova senha *</label>
+              <input
+                id="reset-password-confirm"
+                className="fi"
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={72}
+                value={resetForm.confirmarSenha}
+                onChange={setResetField("confirmarSenha")}
+                required
+              />
+            </div>
+            <button
+              className="btn btn-primary"
+              type="submit"
+              disabled={loading}
+              style={{ width: "100%", justifyContent: "center", marginTop: 4 }}
+            >
+              {loading ? "Redefinindo…" : "Redefinir senha"}
+            </button>
+            <div className="auth-switch-stack">
+              <div>
+                Precisa de um novo código?{" "}
+                <button
+                  type="button"
+                  className="auth-link"
+                  onClick={() => switchMode("forgot")}
+                  disabled={loading}
+                >
+                  Solicitar novamente
+                </button>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  className="auth-link"
+                  onClick={() => switchMode("login")}
+                  disabled={loading}
+                >
+                  Voltar para o login
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {isRegister && (
           <>
             <div className="g2">
               <div className="fg">

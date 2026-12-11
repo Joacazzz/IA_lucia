@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { API_CONFIG_ERROR, api, session, setUnauthorizedHandler } from "./api";
-import LoginPage from "./components/LoginPage";
+import LoginPage, { readPasswordResetUrl } from "./components/LoginPage";
 import ThemeToggle from "./components/ThemeToggle";
 import Modal from "./components/Modal";
 import { useToast } from "./components/Toasts";
@@ -105,6 +105,10 @@ export default function App() {
   const [theme, setTheme] = useState(readThemePreference);
   const [token, setToken] = useState(session.token());
   const [user, setUser] = useState(session.user());
+  const [initialReset] = useState(() => readPasswordResetUrl());
+  const [resetFlow, setResetFlow] = useState(
+    () => initialReset.isResetPath || Boolean(initialReset.token),
+  );
   const [page, setPage] = useState("dashboard");
   const [deptos, setDeptos] = useState([]);
   const [abertos, setAbertos] = useState(0);
@@ -368,7 +372,25 @@ export default function App() {
       </main>
     );
   }
-  if (!token) return <LoginPage onLogin={login} theme={theme} onToggleTheme={toggleTheme} />;
+  if (!token || resetFlow) {
+    return (
+      <LoginPage
+        onLogin={(tok, usr) => {
+          setResetFlow(false);
+          login(tok, usr);
+        }}
+        onPasswordReset={() => {
+          logout();
+          setResetFlow(false);
+        }}
+        onExitResetFlow={() => setResetFlow(false)}
+        initialMode={resetFlow ? "reset" : "login"}
+        initialResetToken={initialReset.token}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
+    );
+  }
 
   const bump = () => setRefreshKey((k) => k + 1);
 

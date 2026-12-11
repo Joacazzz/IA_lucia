@@ -40,6 +40,13 @@ function errorMessage(body, fallback) {
   return fallback;
 }
 
+const PUBLIC_AUTH_PATHS = new Set([
+  "/auth/login",
+  "/auth/cadastro",
+  "/auth/forgot-password",
+  "/auth/reset-password",
+]);
+
 async function request(path, { method = "GET", body, signal } = {}) {
   if (!API) throw new ApiError(API_CONFIG_ERROR, 0);
   const token = session.token();
@@ -50,7 +57,7 @@ async function request(path, { method = "GET", body, signal } = {}) {
       signal,
       headers: {
         ...(body ? { "Content-Type": "application/json" } : {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(token && !PUBLIC_AUTH_PATHS.has(path) ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -61,7 +68,7 @@ async function request(path, { method = "GET", body, signal } = {}) {
   if (!res.ok) {
     const data = await res.json().catch(() => null);
     // Token expirado/inválido: volta para o login em vez de ficar com a tela quebrada.
-    if (res.status === 401 && path !== "/auth/login" && path !== "/auth/cadastro") onUnauthorized();
+    if (res.status === 401 && !PUBLIC_AUTH_PATHS.has(path)) onUnauthorized();
     throw new ApiError(errorMessage(data, `Erro ${res.status}`), res.status);
   }
   return res;
@@ -82,4 +89,8 @@ export const api = {
     (await request("/auth/login", { method: "POST", body: { email, password } })).json(),
   register: async (payload) =>
     (await request("/auth/cadastro", { method: "POST", body: payload })).json(),
+  forgotPassword: async (email) =>
+    (await request("/auth/forgot-password", { method: "POST", body: { email } })).json(),
+  resetPassword: async (token, senha_nova) =>
+    (await request("/auth/reset-password", { method: "POST", body: { token, senha_nova } })).json(),
 };
