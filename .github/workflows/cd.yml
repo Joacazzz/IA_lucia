@@ -1,0 +1,62 @@
+name: CD (Production Deploy)
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-production:
+    name: Deploy to Production (after CI passes)
+    runs-on: ubuntu-latest
+    environment: production
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    steps:
+      - name: Trigger Render Deploy Hook
+        id: trigger
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::notice::Secret RENDER_DEPLOY_HOOK_URL não configurado. Configure-o em Settings > Secrets and variables > Actions para ativar o deploy automático pós-CI."
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          curl -fsSL -X POST "$RENDER_DEPLOY_HOOK_URL" >/dev/null
+          echo "Deploy disparado no Render com sucesso."
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Post-deploy production health check
+        if: steps.trigger.outputs.deployed == 'true'
+        env:
+          PRODUCTION_API_URL: ${{ secrets.PRODUCTION_API_URL }}
+        run: |
+          if [ -z "$PRODUCTION_API_URL" ]; then
+            echo "::notice::Secret PRODUCTION_API_URL não configurado; pulando verificação pós-deploy."
+            exit 0
+          fi
+          BASE_URL="${PRODUCTION_API_URL%/}"
+          echo "Aguardando estabilização do deploy em $BASE_URL/health..."
+          sleep 20
+          for attempt in $(seq 1 18); do
+            STATUS=$(curl -sS -o /tmp/health.json -w "%{http_code}" "$BASE_URL/health" || echo "000")
+            if [ "$STATUS" = "200" ] && grep -q '"ok"' /tmp/health.json; then
+              echo "Produção saudável (tentativa $attempt): $(cat /tmp/health.json)"
+              exit 0
+            fi
+            echo "Tentativa $attempt/18 retornou HTTP $STATUS; aguardando 10s..."
+            sleep 10
+          done
+          echo "::error::Health check pós-deploy falhou após 3 minutos."
+          exit 1

@@ -1,0 +1,7 @@
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+
+[tool.ruff.lint]
+# Foca em erros reais (sintaxe, nomes indefinidos, imports/variáveis mortas e f-strings quebradas).
+select = ["E9", "F"]

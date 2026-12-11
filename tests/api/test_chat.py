@@ -1,8 +1,6 @@
 import base64
 import uuid
 
-import pytest
-
 
 def _criar_usuario_e_logar(client, auth, *, nome, papel, departamento_chave=None):
     email = f"chat.{uuid.uuid4().hex[:8]}@lucia.com"

@@ -14,8 +14,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  backend-quality:
+    name: Backend lint & migration check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Run Ruff static analysis
+        run: python -m ruff check app tests alembic
+
+      - name: Check Python bytecode compilation
+        run: python -m compileall -q app alembic tests
+
+      - name: Verify single Alembic migration head
+        run: |
+          HEADS=$(alembic heads)
+          echo "$HEADS"
+          COUNT=$(echo "$HEADS" | grep -c "(head)" || true)
+          test "$COUNT" -eq 1
+
   backend-tests:
-    name: Backend tests (including RBAC)
+    name: Backend tests & smoke check (PostgreSQL 17)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -33,6 +65,9 @@ jobs:
           --health-retries 5
     env:
       DATABASE_URL: postgresql+psycopg://lucia:lucia@localhost:5432/lucia
+      SECRET_KEY: ci-secret-key-with-sufficient-entropy-for-tests-123456
+      ADMIN_EMAIL: admin@lucia.com
+      ADMIN_PASSWORD: senha-de-teste-1
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -49,14 +84,61 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
 
-      - name: Apply database migrations
-        run: alembic upgrade head
+      - name: Apply and verify reversible latest migration on PostgreSQL
+        run: |
+          alembic upgrade head
+          alembic downgrade -1
+          alembic upgrade head
 
-      - name: Run backend test suite
-        run: python -m pytest -q
+      - name: Run full backend test suite
+        run: python -m pytest -v --tb=short
+
+      - name: Smoke test live API server against PostgreSQL
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          python - <<'PY'
+          import time
+          import httpx
+
+          base = "http://127.0.0.1:8000"
+          for _ in range(30):
+              try:
+                  r = httpx.get(f"{base}/health", timeout=2)
+                  if r.status_code == 200 and r.json().get("status") == "ok":
+                      break
+              except Exception:
+                  pass
+              time.sleep(0.5)
+          else:
+              raise SystemExit("API failed to become healthy within 15s")
+
+          assert httpx.get(f"{base}/", timeout=5).status_code == 200
+          login = httpx.post(
+              f"{base}/auth/login",
+              json={"email": "admin@lucia.com", "password": "senha-de-teste-1"},
+              timeout=5,
+          )
+          assert login.status_code == 200, login.text
+          token = login.json()["access_token"]
+          me = httpx.get(
+              f"{base}/auth/me",
+              headers={"Authorization": f"Bearer {token}"},
+              timeout=5,
+          )
+          assert me.status_code == 200, me.text
+          forgot = httpx.post(
+              f"{base}/auth/forgot-password",
+              json={"email": "nao-existe@lucia.com"},
+              timeout=5,
+          )
+          assert forgot.status_code == 200, forgot.text
+          print("Live API smoke test passed!")
+          PY
 
   frontend-build:
-    name: Frontend build
+    name: Frontend security audit & production build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -75,5 +157,66 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Build production assets
-        run: npm run build
+        env:
+          VITE_API_URL: https://api.lucia.invalid
+        run: |
+          npm run build
+          test -f dist/index.html
+          ls dist/assets/*.js >/dev/null
+
+  docker-build:
+    name: Docker images build verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      - name: Build Frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          push: false
+          build-args: VITE_API_URL=https://api.lucia.invalid
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+  ci-gate:
+    name: CI Gate
+    runs-on: ubuntu-latest
+    needs:
+      - backend-quality
+      - backend-tests
+      - frontend-build
+      - docker-build
+    if: always()
+    steps:
+      - name: Verify all required CI jobs succeeded
+        run: |
+          echo "backend-quality: ${{ needs.backend-quality.result }}"
+          echo "backend-tests:   ${{ needs.backend-tests.result }}"
+          echo "frontend-build:  ${{ needs.frontend-build.result }}"
+          echo "docker-build:    ${{ needs.docker-build.result }}"
+          if [ "${{ needs.backend-quality.result }}" != "success" ] || \
+             [ "${{ needs.backend-tests.result }}" != "success" ] || \
+             [ "${{ needs.frontend-build.result }}" != "success" ] || \
+             [ "${{ needs.docker-build.result }}" != "success" ]; then
+            echo "One or more CI jobs failed. Blocking merge/deploy."
+            exit 1
+          fi

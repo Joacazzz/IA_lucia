@@ -23,3 +23,23 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: ENABLE_API_DOCS
+        value: "false"
+      - key: ENABLE_HSTS
+        value: "true"
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_EMAIL
+        sync: false
+      - key: SMTP_FROM_NAME
+        value: "Sistema Lucía"
+      - key: PASSWORD_RESET_TOKEN_MINUTES
+        value: "30"

@@ -1,8 +1,5 @@
-from sqlalchemy import select
-
 from app.core.rbac import ROLE_DEFAULTS
 from app.db import database
-from app.db.models import User
 from app.services.memory import MemoryService
 
 

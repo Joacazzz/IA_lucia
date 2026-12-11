@@ -115,7 +115,6 @@ def test_sla_por_departamento_e_permissao_de_configuracao(client, auth):
         "/auth/login",
         json={"email": "sla-atendente@example.com", "password": "senha-segura-123"},
     ).json()["access_token"]
-    atendente_headers = {"Authorization": f"******"}
     atendente_headers = {"Authorization": "Bearer " + token}
     assert client.patch(
         "/departamentos/rh",
