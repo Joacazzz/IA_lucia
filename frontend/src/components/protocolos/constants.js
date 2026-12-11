@@ -37,6 +37,7 @@ export const EVENT_LABELS = {
   criticality_changed: "Criticidade alterada",
   archived: "Protocolo arquivado",
   unarchived: "Protocolo restaurado",
+  csat_submitted: "Avaliação CSAT registrada",
 };
 
 export function isProtocolClosed(p) {

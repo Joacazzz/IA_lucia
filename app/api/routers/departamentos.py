@@ -55,6 +55,7 @@ def criar(
         horario=body.horario,
         descricao=body.descricao,
         sla_horas=body.sla_horas,
+        auto_atribuicao=body.auto_atribuicao,
         ativo=True,
     )
     db.add(departamento)
@@ -162,6 +163,8 @@ def atualizar(
         raise HTTPException(400, "O nome do departamento não pode ficar vazio.")
     if "ativo" in campos and campos["ativo"] is None:
         raise HTTPException(400, "O campo ativo não pode ser nulo.")
+    if "auto_atribuicao" in campos and campos["auto_atribuicao"] is None:
+        raise HTTPException(400, "O campo auto_atribuicao não pode ser nulo.")
 
     if campos and (solicitar_aprovacao or settings.REQUIRE_APPROVAL_FOR_CONFIG_CHANGES):
         approval, ws_event = create_approval_request(

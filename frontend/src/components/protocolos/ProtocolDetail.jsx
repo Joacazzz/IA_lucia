@@ -3,6 +3,7 @@ import { api } from "../../api";
 import AttachmentPreviewModal from "../AttachmentPreviewModal";
 import { useToast } from "../Toasts";
 import { StatusBadge, WorkflowStateBadge, deptoLabel, fmtDate } from "../../utils";
+import ProtocolCsatBox from "./ProtocolCsatBox";
 import ProtocolHistorySection from "./ProtocolHistorySection";
 import ProtocolWorkflowPanel from "./ProtocolWorkflowPanel";
 import { formatPausedDuration, isProtocolClosed, priorityBadgeClass } from "./constants";
@@ -10,6 +11,7 @@ import { formatPausedDuration, isProtocolClosed, priorityBadgeClass } from "./co
 export default function ProtocolDetail({
   proto,
   deptosByKey,
+  currentUserId,
   canUpdate,
   canComment,
   canReadMemory,
@@ -384,6 +386,15 @@ export default function ProtocolDetail({
             onGenerateSnapshot={gerarSnapshotProtocolo}
             onRequestCancel={() => setConfirmarCancelamento(true)}
             onToggleArchive={onToggleArchive}
+          />
+
+          <ProtocolCsatBox
+            proto={proto}
+            currentUserId={currentUserId}
+            onRated={(updated) => {
+              setHistoryKey((key) => key + 1);
+              onSaved(updated);
+            }}
           />
         </section>
 

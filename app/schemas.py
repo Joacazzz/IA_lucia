@@ -361,6 +361,7 @@ class DepartamentoOut(ORM):
     horario: Optional[str] = None
     descricao: Optional[str] = None
     sla_horas: Optional[int] = None
+    auto_atribuicao: bool = False
     ativo: bool
 
 
@@ -373,6 +374,7 @@ class DepartamentoCreate(BaseModel):
     horario: Optional[str] = Field(default=None, max_length=200)
     descricao: Optional[str] = Field(default=None, max_length=1000)
     sla_horas: Optional[int] = Field(default=None, ge=1, le=8760)
+    auto_atribuicao: bool = False
 
     @field_validator("nome", mode="before")
     @classmethod
@@ -395,6 +397,7 @@ class DepartamentoUpdate(BaseModel):
     nome: Optional[str] = Field(default=None, min_length=2, max_length=200)
     icone: Optional[str] = Field(default=None, max_length=40)
     sla_horas: Optional[int] = Field(default=None, ge=1, le=8760)
+    auto_atribuicao: Optional[bool] = None
     ramal: Optional[str] = Field(default=None, max_length=40)
     email: Optional[EmailStr] = None
     horario: Optional[str] = Field(default=None, max_length=200)
@@ -572,6 +575,9 @@ class ProtocoloOut(ORM):
     stalled_alert_sent_at: Optional[UtcDateTime] = None
     resolvido_em: Optional[UtcDateTime] = None
     cancelado_em: Optional[UtcDateTime] = None
+    csat_nota: Optional[int] = None
+    csat_comentario: Optional[str] = None
+    csat_avaliado_em: Optional[UtcDateTime] = None
     arquivado: bool = False
     arquivado_em: Optional[UtcDateTime] = None
     status: str
@@ -591,6 +597,16 @@ class ProtocoloTransicaoIn(BaseModel):
     motivo: Optional[str] = Field(default=None, max_length=500)
     trigger_type: TriggerType = "user"
     trigger_source: Optional[str] = Field(default=None, max_length=120)
+
+
+class ProtocoloAvaliacaoIn(BaseModel):
+    nota: int = Field(ge=1, le=5)
+    comentario: Optional[str] = Field(default=None, max_length=1000)
+
+    @field_validator("comentario", mode="before")
+    @classmethod
+    def clean_csat_comment(cls, value):
+        return _strip_optional(value)
 
 
 class ProtocoloIntencaoIn(BaseModel):
@@ -978,3 +994,7 @@ class ResumoOut(BaseModel):
     atrasados_por_departamento: dict[str, int]
     tempo_medio_resolucao_horas: Optional[float] = None
     tempo_medio_por_departamento_horas: dict[str, float] = Field(default_factory=dict)
+    csat_media: Optional[float] = None
+    csat_total_avaliacoes: int = 0
+    csat_taxa_satisfacao: Optional[float] = None
+    csat_por_departamento: dict[str, float] = Field(default_factory=dict)

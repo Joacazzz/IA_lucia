@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
 from ...core.access import protocol_departments, protocol_filter
+from ...core.assignment import select_least_loaded_assignee
 from ...core.config import settings
 from ...core.rbac import is_admin_or_master
 from ...core.security import require_any_permission, require_permission
@@ -47,6 +48,7 @@ from ...schemas import (
     ProtoCreate,
     ProtocoloAnexoIn,
     ProtocoloAnexoOut,
+    ProtocoloAvaliacaoIn,
     ProtocoloComentarioIn,
     ProtocoloHistoricoOut,
     ProtocoloIntencaoIn,
@@ -604,6 +606,16 @@ def criar(
             holidays=holidays,
         )
 
+    auto_assignee = (
+        select_least_loaded_assignee(
+            db,
+            departamento_chave=depto_destino.chave,
+            tenant_key=tenant,
+        )
+        if depto_destino.auto_atribuicao
+        else None
+    )
+
     p = Protocol(
         numero=None,
         tenant_key=tenant,
@@ -612,6 +624,8 @@ def criar(
         departamento_proximo_chave=proximo,
         criado_por_user_id=_user["id"],
         criado_por_nome=_user["nome"],
+        responsavel_user_id=auto_assignee.id if auto_assignee else None,
+        responsavel_nome=auto_assignee.nome if auto_assignee else None,
         descricao=descricao_final,
         status="Aberto",
         workflow_state="ABERTO",
@@ -661,6 +675,38 @@ def criar(
                 criado_por_user_id=_user["id"],
                 criado_em=agora,
             ))
+    if auto_assignee:
+        record_history(
+            db,
+            p,
+            event="assigned",
+            actor_id=0,
+            actor_nome="Sistema (Auto-atribuição)",
+            actor_role="sistema",
+            trigger_type="worker",
+            trigger_source="auto:least_load",
+            details={
+                "para": auto_assignee.nome,
+                "motivo": "atribuição automática por menor carga",
+            },
+            created_at=agora,
+        )
+        notify_users(
+            db,
+            recipient_ids=[auto_assignee.id],
+            tenant_key=tenant,
+            tipo="atribuido_voce",
+            titulo=f"Protocolo atribuído automaticamente · {p.numero}",
+            mensagem=(
+                f"Nova solicitação {p.numero} para {depto_destino.nome} "
+                "atribuída a você por menor carga."
+            ),
+            severidade="warning" if critico_final else "info",
+            protocolo_numero=p.numero,
+            departamento_chave=depto_destino.chave,
+            exclude_user_id=_user["id"],
+            created_at=agora,
+        )
     notify_department(
         db,
         departamento_chave=depto_destino.chave,
@@ -866,6 +912,15 @@ def atualizar(
                 "unassigned",
                 {"de": atualizacao.get("responsavel_nome", p.responsavel_nome)},
             ))
+        handoff_assignee = (
+            select_least_loaded_assignee(
+                db,
+                departamento_chave=departamento_seguinte.chave,
+                tenant_key=p.tenant_key or "default",
+            )
+            if departamento_seguinte.auto_atribuicao
+            else None
+        )
         atualizacao.update({
             "status": "Aberto",
             "workflow_state": "ABERTO",
@@ -873,8 +928,8 @@ def atualizar(
             "departamento_anterior_chave": p.departamento_chave,
             "departamento_chave": departamento_seguinte.chave,
             "departamento_proximo_chave": None,
-            "responsavel_user_id": None,
-            "responsavel_nome": None,
+            "responsavel_user_id": handoff_assignee.id if handoff_assignee else None,
+            "responsavel_nome": handoff_assignee.nome if handoff_assignee else None,
             "sla_horas": departamento_seguinte.sla_horas,
             "sla_paused_at": None,
             "sla_paused_seconds": 0,
@@ -890,6 +945,14 @@ def atualizar(
                 "setor_nome": departamento_seguinte.nome,
             },
         ))
+        if handoff_assignee:
+            historicos.append((
+                "assigned",
+                {
+                    "para": handoff_assignee.nome,
+                    "motivo": "atribuição automática por menor carga",
+                },
+            ))
 
     if atualizacao:
         agora = utcnow()
@@ -1451,3 +1514,72 @@ def comentar(
     out = ProtocoloHistoricoOut.model_validate(history)
     out.anexos = [ProtocoloAnexoOut.model_validate(item) for item in saved_attachments]
     return out
+
+
+@router.post("/{numero}/avaliacao", response_model=ProtocoloOut)
+def avaliar_protocolo(
+    numero: str,
+    body: ProtocoloAvaliacaoIn,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    _user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
+):
+    p = db.scalar(
+        select(Protocol).where(Protocol.numero == numero, *protocol_filter(_user))
+    )
+    if not p:
+        raise HTTPException(404, "Protocolo não encontrado.")
+    if p.status != "Resolvido" or p.workflow_state != "CONCLUIDO":
+        raise HTTPException(409, "Somente protocolos resolvidos podem ser avaliados.")
+    if p.criado_por_user_id is not None and p.criado_por_user_id != _user["id"]:
+        raise HTTPException(
+            403,
+            "Somente o solicitante que abriu o protocolo pode avaliar o atendimento.",
+        )
+    if p.csat_nota is not None:
+        raise HTTPException(409, "Este protocolo já foi avaliado.")
+
+    agora = utcnow()
+    p.csat_nota = body.nota
+    p.csat_comentario = body.comentario
+    p.csat_avaliado_em = agora
+    p.csat_avaliado_por_user_id = _user["id"]
+
+    _registrar_historico(
+        db,
+        p,
+        _user,
+        "csat_submitted",
+        details={"nota": body.nota},
+        comentario=body.comentario,
+    )
+    if p.responsavel_user_id and p.responsavel_user_id != _user["id"]:
+        notify_users(
+            db,
+            recipient_ids=[p.responsavel_user_id],
+            tenant_key=p.tenant_key or "default",
+            tipo="csat_avaliacao",
+            titulo=f"Avaliação CSAT {body.nota}/5 · {p.numero}",
+            mensagem=(
+                f"{_user['nome']} avaliou o atendimento do protocolo {p.numero} "
+                f"com nota {body.nota}/5"
+                + (f": {body.comentario[:140]}" if body.comentario else ".")
+            ),
+            severidade="success" if body.nota >= 4 else "warning",
+            protocolo_numero=p.numero,
+            departamento_chave=p.departamento_chave,
+            created_at=agora,
+        )
+    db.commit()
+
+    background.add_task(manager.broadcast, {
+        "tipo": "protocolo_atualizado",
+        "mensagem": f"Protocolo {p.numero} avaliado com nota {body.nota}/5.",
+        "protocolo": p.numero,
+        "status": p.status,
+        "departamento": p.departamento_chave,
+        "departamentos": list(protocol_departments(p)),
+        "criado_por_user_id": p.criado_por_user_id,
+        "timestamp": _agora(),
+    })
+    return p

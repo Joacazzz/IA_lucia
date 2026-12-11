@@ -229,6 +229,17 @@ export default function Dashboard({ deptos, deptosByKey, refreshKey, theme }) {
       tone: "sky",
       sub: "para resolução",
     },
+    {
+      label: "Satisfação (CSAT)",
+      val: resumo.csat_media == null
+        ? "—"
+        : `★ ${resumo.csat_media.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 2 })}`,
+      icon: "★",
+      tone: "emerald",
+      sub: resumo.csat_total_avaliacoes > 0
+        ? `${resumo.csat_taxa_satisfacao}% satisfeitos · ${resumo.csat_total_avaliacoes} aval.`
+        : "sem avaliações ainda",
+    },
   ];
 
   return (
@@ -349,6 +360,14 @@ export default function Dashboard({ deptos, deptosByKey, refreshKey, theme }) {
                     <strong>
                       {mediaHoras == null ? "—" : `${mediaHoras.toLocaleString("pt-BR")} h`}
                     </strong>
+                    {resumo.csat_por_departamento?.[depto.chave] != null && (
+                      <>
+                        {" · "}
+                        <strong title="Média CSAT do setor">
+                          ★ {resumo.csat_por_departamento[depto.chave].toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 2 })}
+                        </strong>
+                      </>
+                    )}
                   </span>
                 </div>
               </div>

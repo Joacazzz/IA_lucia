@@ -44,7 +44,7 @@ def _utc_now_iso() -> str:
 
 
 _CONFIG_ALLOWED_FIELDS = frozenset({
-    "nome", "icone", "ramal", "email", "horario", "descricao", "ativo", "sla_horas",
+    "nome", "icone", "ramal", "email", "horario", "descricao", "ativo", "sla_horas", "auto_atribuicao",
 })
 _CONFIG_MASTER_ONLY_FIELDS = frozenset({
     "nome", "icone", "ramal", "email", "horario", "descricao", "ativo",
@@ -315,6 +315,8 @@ def aprovar(
             )
         if "sla_horas" in config_payload:
             departamento.sla_horas = config_payload["sla_horas"]
+        if "auto_atribuicao" in config_payload and config_payload["auto_atribuicao"] is not None:
+            departamento.auto_atribuicao = config_payload["auto_atribuicao"]
         for campo in ("nome", "icone", "ramal", "email", "horario", "descricao", "ativo"):
             if campo in config_payload:
                 setattr(departamento, campo, config_payload[campo])

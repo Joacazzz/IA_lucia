@@ -487,6 +487,7 @@ export default function Protocolos({
           <ProtocolDetail
             proto={protocol}
             deptosByKey={deptosByKey}
+            currentUserId={user?.id}
             canUpdate={canUpdate && (isAdmin || user?.departamento_chave === protocol.departamento_chave)}
             canComment={canUpdate || canCreate}
             canReadMemory={permissions.includes("memoria.read")}

@@ -122,6 +122,32 @@ def resumo(
     }
     todos_tempos = [tempo for tempos in tempos_por_depto.values() for tempo in tempos]
 
+    avaliacoes = db.execute(
+        select(
+            Protocol.departamento_chave,
+            Protocol.csat_nota,
+        ).where(
+            *conditions,
+            Protocol.csat_nota.is_not(None),
+        )
+    )
+    csat_notas_por_depto: dict[str, list[int]] = {}
+    todas_notas: list[int] = []
+    for department, nota in avaliacoes:
+        if nota is None:
+            continue
+        csat_notas_por_depto.setdefault(department, []).append(int(nota))
+        todas_notas.append(int(nota))
+
+    csat_total = len(todas_notas)
+    csat_media = round(sum(todas_notas) / csat_total, 2) if csat_total else None
+    csat_satisfeitos = sum(1 for nota in todas_notas if nota >= 4)
+    csat_taxa = round((csat_satisfeitos / csat_total) * 100, 1) if csat_total else None
+    csat_por_depto = {
+        chave: round(sum(notas) / len(notas), 2)
+        for chave, notas in csat_notas_por_depto.items()
+    }
+
     return ResumoOut(
         total=sum(por_status.values()),
         por_status=por_status,
@@ -136,4 +162,8 @@ def resumo(
             else None
         ),
         tempo_medio_por_departamento_horas=medias_por_depto,
+        csat_media=csat_media,
+        csat_total_avaliacoes=csat_total,
+        csat_taxa_satisfacao=csat_taxa,
+        csat_por_departamento=csat_por_depto,
     )

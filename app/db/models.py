@@ -64,6 +64,9 @@ class Department(Base):
     horario: Mapped[str | None] = mapped_column(String(200), nullable=True)
     descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
     sla_horas: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    auto_atribuicao: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 
 
@@ -208,6 +211,13 @@ class Protocol(Base):
     stalled_alert_sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     resolvido_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     cancelado_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    csat_nota: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    csat_comentario: Mapped[str | None] = mapped_column(Text, nullable=True)
+    csat_avaliado_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    csat_avaliado_por_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     arquivado: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", index=True
     )

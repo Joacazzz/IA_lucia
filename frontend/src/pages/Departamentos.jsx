@@ -12,6 +12,7 @@ const EMPTY_CREATE = {
   horario: "",
   descricao: "",
   sla_horas: "",
+  auto_atribuicao: false,
 };
 
 const EMPTY_HOLIDAY = {
@@ -133,6 +134,7 @@ export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }
       horario: depto.horario || "",
       descricao: depto.descricao || "",
       sla_horas: depto.sla_horas ?? "",
+      auto_atribuicao: Boolean(depto.auto_atribuicao),
       ativo: depto.ativo !== false,
     });
   }
@@ -150,6 +152,7 @@ export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }
         horario: createForm.horario.trim() || null,
         descricao: createForm.descricao.trim() || null,
         sla_horas: createForm.sla_horas === "" ? null : Number(createForm.sla_horas),
+        auto_atribuicao: Boolean(createForm.auto_atribuicao),
       });
       toast("Departamento criado com sucesso.");
       setCreating(false);
@@ -176,6 +179,7 @@ export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }
         horario: editForm.horario.trim() || null,
         descricao: editForm.descricao.trim() || null,
         sla_horas: editForm.sla_horas === "" ? null : Number(editForm.sla_horas),
+        auto_atribuicao: Boolean(editForm.auto_atribuicao),
         ativo: editForm.ativo,
       });
       toast(`Departamento ${editForm.nome.trim()} atualizado.`);
@@ -846,6 +850,14 @@ export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }
                 onChange={(e) => setCreateForm((c) => ({ ...c, descricao: e.target.value }))}
               />
             </div>
+            <label className="role-permission" style={{ paddingTop: 2 }}>
+              <input
+                type="checkbox"
+                checked={createForm.auto_atribuicao}
+                onChange={(e) => setCreateForm((c) => ({ ...c, auto_atribuicao: e.target.checked }))}
+              />
+              <span>Atribuição automática por menor carga (operadores disponíveis)</span>
+            </label>
           </form>
         </Modal>
       )}
@@ -955,6 +967,15 @@ export default function Departamentos({ deptos, canUpdate, isMaster, onUpdated }
             <label className="role-permission" style={{ paddingTop: 2 }}>
               <input
                 type="checkbox"
+                checked={editForm.auto_atribuicao}
+                onChange={(e) => setEditForm((cur) => ({ ...cur, auto_atribuicao: e.target.checked }))}
+              />
+              <span>Atribuição automática por menor carga (operadores disponíveis)</span>
+            </label>
+
+            <label className="role-permission" style={{ paddingTop: 2 }}>
+              <input
+                type="checkbox"
                 checked={editForm.ativo}
                 onChange={(e) => setEditForm((cur) => ({ ...cur, ativo: e.target.checked }))}
               />
@@ -988,6 +1009,29 @@ function DepartamentoCard({ depto, canUpdate, isMaster, onEdit, onUpdated }) {
         toast(result.mensagem || "Alteração enviada para aprovação humana.", "info");
       } else {
         toast("SLA atualizado");
+      }
+      onUpdated();
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function alternarAutoAtribuicao(nextValue) {
+    setSaving(true);
+    try {
+      const result = await api.patch(`/departamentos/${depto.chave}`, {
+        auto_atribuicao: nextValue,
+      });
+      if (result && result.executado === false && result.aprovacao_pendente) {
+        toast(result.mensagem || "Alteração enviada para aprovação humana.", "info");
+      } else {
+        toast(
+          nextValue
+            ? `Atribuição automática ativada em ${depto.nome}.`
+            : `Atribuição automática desativada em ${depto.nome}.`,
+        );
       }
       onUpdated();
     } catch (error) {
@@ -1032,6 +1076,11 @@ function DepartamentoCard({ depto, canUpdate, isMaster, onEdit, onUpdated }) {
           <span>Horário</span>
           <strong>{depto.horario || "—"}</strong>
         </div>
+        <div className="organic-meta-row">
+          <span aria-hidden="true">⚖️</span>
+          <span>Distribuição</span>
+          <strong>{depto.auto_atribuicao ? "Automática (menor carga)" : "Manual"}</strong>
+        </div>
       </div>
 
       {(isMaster || canUpdate) && (
@@ -1047,36 +1096,47 @@ function DepartamentoCard({ depto, canUpdate, isMaster, onEdit, onUpdated }) {
             </button>
           )}
           {canUpdate && depto.ativo !== false && (
-            <div className="depto-sla-inline">
-              <label className="fl" htmlFor={`sla-${depto.chave}`} style={{ marginBottom: 4 }}>
-                SLA (horas úteis)
-              </label>
-              <div className="depto-sla-controls">
+            <>
+              <label className="role-permission" style={{ paddingTop: 2, fontSize: 12.5 }}>
                 <input
-                  id={`sla-${depto.chave}`}
-                  className="input"
-                  type="number"
-                  min="1"
-                  max="8760"
-                  step="1"
-                  placeholder="Sem SLA"
-                  value={slaHoras}
-                  onChange={(event) => setSlaHoras(event.target.value)}
-                />
-                <button className="btn btn-ghost btn-sm" onClick={() => salvarSla(false)} disabled={saving}>
-                  {saving ? "…" : "Salvar"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  title="Enviar alteração para aprovação humana"
-                  onClick={() => salvarSla(true)}
+                  type="checkbox"
+                  checked={Boolean(depto.auto_atribuicao)}
                   disabled={saving}
-                >
-                  Aprovar
-                </button>
+                  onChange={(event) => alternarAutoAtribuicao(event.target.checked)}
+                />
+                <span>Atribuir automaticamente por menor carga</span>
+              </label>
+              <div className="depto-sla-inline">
+                <label className="fl" htmlFor={`sla-${depto.chave}`} style={{ marginBottom: 4 }}>
+                  SLA (horas úteis)
+                </label>
+                <div className="depto-sla-controls">
+                  <input
+                    id={`sla-${depto.chave}`}
+                    className="input"
+                    type="number"
+                    min="1"
+                    max="8760"
+                    step="1"
+                    placeholder="Sem SLA"
+                    value={slaHoras}
+                    onChange={(event) => setSlaHoras(event.target.value)}
+                  />
+                  <button className="btn btn-ghost btn-sm" onClick={() => salvarSla(false)} disabled={saving}>
+                    {saving ? "…" : "Salvar"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    title="Enviar alteração para aprovação humana"
+                    onClick={() => salvarSla(true)}
+                    disabled={saving}
+                  >
+                    Aprovar
+                  </button>
+                </div>
               </div>
-            </div>
+            </>
           )}
         </div>
       )}

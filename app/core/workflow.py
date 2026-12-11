@@ -10,8 +10,9 @@ from sqlalchemy import select
 from ..db.documents import utcnow
 from ..db.models import ApprovalRequest, Department, Protocol, ProtocolHistory
 from .access import protocol_departments
+from .assignment import select_least_loaded_assignee
 from .sla import compute_department_sla_due_at, extend_sla_due_at, load_active_holidays
-from ..services.notifications import notify_department
+from ..services.notifications import notify_department, notify_users
 
 SLA_PAUSED_STATES = frozenset({"AGUARDANDO_DADO", "BLOQUEADO"})
 
@@ -389,8 +390,17 @@ def apply_workflow_transition(
         protocol.departamento_anterior_chave = previous_dept
         protocol.departamento_chave = next_department.chave
         protocol.departamento_proximo_chave = None
-        protocol.responsavel_user_id = None
-        protocol.responsavel_nome = None
+        auto_assignee = (
+            select_least_loaded_assignee(
+                db,
+                departamento_chave=next_department.chave,
+                tenant_key=protocol.tenant_key or "default",
+            )
+            if next_department.auto_atribuicao
+            else None
+        )
+        protocol.responsavel_user_id = auto_assignee.id if auto_assignee else None
+        protocol.responsavel_nome = auto_assignee.nome if auto_assignee else None
         protocol.sla_horas = next_department.sla_horas
         protocol.sla_due_at = compute_department_sla_due_at(
             db,
@@ -451,6 +461,37 @@ def apply_workflow_transition(
             },
             created_at=agora,
         )
+        if auto_assignee:
+            record_history(
+                db,
+                protocol,
+                event="assigned",
+                actor_id=0,
+                actor_nome="Sistema (Auto-atribuição)",
+                actor_role="sistema",
+                trigger_type="worker",
+                trigger_source="auto:least_load",
+                details={
+                    "para": auto_assignee.nome,
+                    "motivo": "atribuição automática por menor carga",
+                },
+                created_at=agora,
+            )
+            notify_users(
+                db,
+                recipient_ids=[auto_assignee.id],
+                tenant_key=protocol.tenant_key or "default",
+                tipo="atribuido_voce",
+                titulo=f"Protocolo atribuído automaticamente · {protocol.numero}",
+                mensagem=(
+                    f"Protocolo {protocol.numero} encaminhado para {next_department.nome} "
+                    "e atribuído a você por menor carga."
+                ),
+                severidade="warning" if protocol.critico else "info",
+                protocolo_numero=protocol.numero,
+                departamento_chave=next_department.chave,
+                created_at=agora,
+            )
         notify_department(
             db,
             departamento_chave=next_department.chave,
