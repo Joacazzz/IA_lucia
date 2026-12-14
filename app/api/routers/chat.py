@@ -85,7 +85,7 @@ _OOXML_TYPES = frozenset({
 
 
 def _sanitize_chat_filename(raw_name: str, default_ext: str) -> str:
-    name = Path(raw_name or "").name
+    name = Path((raw_name or "").replace("\\", "/")).name
     name = re.sub(r'[\x00-\x1f"\\/:*?<>|]+', "_", name).strip(". ")
     if not name:
         return f"anexo{default_ext}"

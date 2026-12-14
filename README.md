@@ -155,6 +155,64 @@ máquina. Em seguida execute `docker compose up -d --build` e acesse
 > aleatória é gerada e exibida nos logs (`docker compose logs api`). Guarde-a e
 > altere-a após o login.
 
+## Executar no Linux / Fedora (Podman ou nativo)
+
+O projeto é compatível com **Fedora Linux** tanto via **Podman** (padrão no Fedora) quanto em execução nativa.
+
+### Opção 1 — Com Podman puro (recomendado no Fedora)
+
+Não requer `docker`, `podman-compose`, Python 3.14 nem Node.js instalados no host (apenas `podman`, já incluso no Fedora Workstation):
+
+```bash
+chmod +x scripts/run-podman.sh
+./scripts/run-podman.sh up
+```
+
+Comandos úteis:
+
+```bash
+./scripts/run-podman.sh status        # estado dos containers
+./scripts/run-podman.sh logs api      # logs da API (inclui senha inicial do MASTER)
+./scripts/run-podman.sh test          # roda ruff, compileall e pytest em container Python 3.14
+./scripts/run-podman.sh down          # para containers preservando o banco
+./scripts/run-podman.sh down -v       # para containers e remove o volume do banco
+```
+
+Se preferir usar `podman compose` com o `docker-compose.yml` diretamente:
+
+```bash
+sudo dnf install -y podman-compose
+export SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
+podman compose up --build
+```
+
+### Opção 2 — Nativo no Fedora (sem container para API/Painel)
+
+> **Nota sobre a versão do Python no Fedora 45+:** o projeto fixa Python **3.14** (`.python-version`) e utiliza `bcrypt==4.0.1` + `passlib==1.7.4` + `psycopg[binary]`. No Fedora 45, o `python3` do sistema é o **3.15**, que pode exigir compilação nativa das extensões ou falhar sem `python3.14`. Instale o `python3.14` (ou use a Opção 1 via Podman).
+
+```bash
+sudo dnf install -y python3.14 nodejs npm
+./scripts/run-podman.sh db
+
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+export DATABASE_URL="postgresql+psycopg://lucia:lucia@localhost:5432/lucia"
+export SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(48))")
+export CORS_ORIGINS="http://localhost:5173"
+alembic upgrade head
+python -m pytest -q
+uvicorn app.main:app --reload
+```
+
+Em outro terminal para o painel:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
 ## Executar localmente no Windows (sem Docker para API/Painel)
 
 ### 1. Configurar o PostgreSQL
