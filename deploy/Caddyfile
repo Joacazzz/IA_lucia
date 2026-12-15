@@ -1,0 +1,20 @@
+# Proxy reverso Caddy para o Sistema Lucía em produção (Proxmox VE / Linux).
+#
+# - Sem domínio (acesso por IP na LAN): deixe SITE_ADDRESS=:80 no .env
+# - Com domínio e HTTPS automático (Let's Encrypt): defina SITE_ADDRESS=lucia.seudominio.com.br
+#   (garanta portas 80 e 443 acessíveis e DNS apontando para a VM).
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# API FastAPI + WebSocket (/api/ws -> /ws).
+	# O Caddy encaminha conexões WebSocket (Upgrade/Connection) nativamente.
+	handle_path /api/* {
+		reverse_proxy api:8000
+	}
+
+	# Painel React/Vite servido pelo Nginx interno.
+	handle {
+		reverse_proxy frontend:80
+	}
+}
