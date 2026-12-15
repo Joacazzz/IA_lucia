@@ -7,12 +7,12 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from ..db.documents import utcnow
+from ..core.time import utcnow
 from ..db.models import ApprovalRequest, Department, Protocol, ProtocolHistory
-from .access import protocol_departments
-from .assignment import select_least_loaded_assignee
-from .sla import compute_department_sla_due_at, extend_sla_due_at, load_active_holidays
-from ..services.notifications import notify_department, notify_users
+from .access_service import protocol_departments
+from .assignment_service import select_least_loaded_assignee
+from .notification_service import notify_department, notify_users
+from .sla_service import compute_department_sla_due_at, extend_sla_due_at, load_active_holidays
 
 SLA_PAUSED_STATES = frozenset({"AGUARDANDO_DADO", "BLOQUEADO"})
 

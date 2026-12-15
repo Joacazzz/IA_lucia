@@ -1,3 +1,6 @@
+import { readFileAsDataUrl } from "../../utils/files";
+import { formatBytes } from "../../utils/format";
+
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "🔥", "✅", "👀"];
 
 export const ONLINE_BADGE = {
@@ -160,9 +163,7 @@ export const EMOJI_CATEGORIES = [
 
 export function fmtBytes(bytes) {
   if (!bytes && bytes !== 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return formatBytes(bytes);
 }
 
 export function fileIcon(contentType = "") {
@@ -181,17 +182,10 @@ export function resolveFileMime(file) {
   return EXT_TO_MIME[ext] || raw;
 }
 
-export function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || "");
-      const idx = result.indexOf(",");
-      resolve(idx >= 0 ? result.slice(idx + 1) : result);
-    };
-    reader.onerror = () => reject(new Error(`Não foi possível ler o arquivo "${file.name}".`));
-    reader.readAsDataURL(file);
-  });
+export async function fileToBase64(file) {
+  const result = await readFileAsDataUrl(file);
+  const idx = result.indexOf(",");
+  return idx >= 0 ? result.slice(idx + 1) : result;
 }
 
 export function summarizeLastMessage(msg, myId) {

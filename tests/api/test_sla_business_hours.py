@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from app.api.routers import protocolos as protocolos_router
-from app.core.sla import calculate_sla_due_at, parse_business_schedule
+from app.services.sla_service import calculate_sla_due_at, parse_business_schedule
 
 _SP = ZoneInfo("America/Sao_Paulo")
 

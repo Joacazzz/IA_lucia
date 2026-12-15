@@ -1,7 +1,7 @@
 from sqlalchemy import or_
 
+from ..core.rbac import has_queue_access, is_admin_or_master
 from ..db.models import Protocol
-from .rbac import has_queue_access, is_admin_or_master
 
 
 def protocol_filter(user: dict):

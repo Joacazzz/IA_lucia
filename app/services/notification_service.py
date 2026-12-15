@@ -6,7 +6,7 @@ from typing import Iterable
 
 from sqlalchemy import select
 
-from ..db.documents import utcnow
+from ..core.time import utcnow
 from ..db.models import Protocol, User, UserNotification
 
 

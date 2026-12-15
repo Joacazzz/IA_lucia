@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../../api";
-import { useToast } from "../Toasts";
-import { TRIGGER_LABELS, fmtDate, formatBytes, readFileAsDataUrl } from "../../utils";
+import { api } from "../../services/api";
+import { useToast } from "../ui/Toasts";
+import { TRIGGER_LABELS } from "../../utils/constants";
+import { readFileAsDataUrl } from "../../utils/files";
+import { fmtDate, formatBytes } from "../../utils/format";
 import {
   ALLOWED_COMMENT_MIME,
   EVENT_LABELS,

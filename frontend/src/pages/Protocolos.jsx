@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../api";
-import { useToast } from "../components/Toasts";
+import { api } from "../services/api";
+import { useToast } from "../components/ui/Toasts";
 import NewProtocolModal from "../components/protocolos/NewProtocolModal";
 import ProtocolDetail from "../components/protocolos/ProtocolDetail";
 import ProtocolFiltersBar from "../components/protocolos/ProtocolFiltersBar";
@@ -11,7 +11,8 @@ import {
   belongsToDepartment,
   isProtocolClosed,
 } from "../components/protocolos/constants";
-import { deptoLabel, useDebounced } from "../utils";
+import { useDebounced } from "../hooks/useDebounced";
+import { deptoLabel } from "../utils/format";
 
 export default function Protocolos({
   deptos,

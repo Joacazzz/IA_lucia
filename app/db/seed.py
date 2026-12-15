@@ -7,7 +7,7 @@ from ..core.config import settings
 from ..core.rbac import ROLE_DEFAULTS
 from ..core.security import hash_password
 from . import database
-from .documents import utcnow
+from ..core.time import utcnow
 from .models import Department, Holiday, ProtocolTemplate, Role, User
 
 log = logging.getLogger("lucia")

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../../api";
-import Modal from "../Modal";
-import { useToast } from "../Toasts";
-import { formatBytes, readFileAsDataUrl } from "../../utils";
+import { api } from "../../services/api";
+import Modal from "../ui/Modal";
+import { useToast } from "../ui/Toasts";
+import { readFileAsDataUrl } from "../../utils/files";
+import { formatBytes } from "../../utils/format";
 import {
   ALLOWED_COMMENT_MIME,
   MAX_COMMENT_FILES,

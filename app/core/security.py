@@ -11,7 +11,7 @@ from sqlalchemy import delete, select, update
 
 from .config import settings
 from ..db.database import get_db
-from ..db.documents import utcnow
+from .time import utcnow
 from ..db.models import Department, PasswordResetToken, Role, User, WSTicket
 
 ALGORITHM = "HS256"

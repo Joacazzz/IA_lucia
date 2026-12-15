@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { UserAvatar, fmtDate } from "../../utils";
+import { UserAvatar } from "../ui/Badges";
+import { fmtDate } from "../../utils/format";
 import {
   ONLINE_BADGE,
   PREVIEWABLE_MIME,

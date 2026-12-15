@@ -5,7 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from ...core.rbac import MASTER_ONLY_PERMISSIONS, PERMISSIONS, PERMISSION_CODES, is_master
 from ...core.security import require_permission
 from ...db.database import get_db
-from ...db.documents import utcnow
+from ...core.time import utcnow
 from ...db.models import Department, Role
 from ...schemas import PermissionOut, RoleIn, RoleOut
 

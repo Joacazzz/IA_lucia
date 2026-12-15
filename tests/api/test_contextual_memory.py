@@ -1,6 +1,6 @@
 from app.core.security import create_token, hash_password
 from app.db import database
-from app.db.documents import utcnow
+from app.core.time import utcnow
 from app.db.models import User
 
 

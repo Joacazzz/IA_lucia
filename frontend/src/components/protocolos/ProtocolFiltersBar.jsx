@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { WORKFLOW_STATES } from "../../utils";
+import { WORKFLOW_STATES } from "../../utils/constants";
 
 export default function ProtocolFiltersBar({
   deptos,

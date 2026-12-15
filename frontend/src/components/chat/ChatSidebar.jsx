@@ -1,4 +1,4 @@
-import { UserAvatar } from "../../utils";
+import { UserAvatar } from "../ui/Badges";
 import { ONLINE_BADGE, fmtTime, summarizeLastMessage } from "./constants";
 
 export default function ChatSidebar({

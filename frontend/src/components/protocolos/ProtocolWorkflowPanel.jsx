@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { WORKFLOW_TRANSITIONS, deptoLabel } from "../../utils";
+import { WORKFLOW_TRANSITIONS } from "../../utils/constants";
+import { deptoLabel } from "../../utils/format";
 import { isProtocolClosed } from "./constants";
 
 export default function ProtocolWorkflowPanel({

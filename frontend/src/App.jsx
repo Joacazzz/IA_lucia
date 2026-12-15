@@ -1,9 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { API_CONFIG_ERROR, api, session, setUnauthorizedHandler } from "./api";
-import LoginPage, { readPasswordResetUrl } from "./components/LoginPage";
-import ThemeToggle from "./components/ThemeToggle";
-import Modal from "./components/Modal";
-import { useToast } from "./components/Toasts";
+import { API_CONFIG_ERROR, api, session, setUnauthorizedHandler } from "./services/api";
+import LoginPage, { readPasswordResetUrl } from "./pages/LoginPage";
+import ThemeToggle from "./components/ui/ThemeToggle";
+import Modal from "./components/ui/Modal";
+import { useToast } from "./components/ui/Toasts";
 import { useRealtime } from "./hooks/useRealtime";
 import { createId } from "./utils/id";
 import Aprovacoes from "./pages/Aprovacoes";
@@ -16,7 +16,8 @@ import Perfil from "./pages/Perfil";
 import Protocolos from "./pages/Protocolos";
 import Roles from "./pages/Roles";
 import Usuarios from "./pages/Usuarios";
-import { UserAvatar, getPresence } from "./utils";
+import { UserAvatar } from "./components/ui/Badges";
+import { getPresence } from "./utils/constants";
 
 // O Chart.js só é baixado quando o dashboard é aberto.
 const Dashboard = lazy(() => import("./pages/Dashboard"));

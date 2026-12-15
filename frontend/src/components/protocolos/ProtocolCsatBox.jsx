@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { api } from "../../api";
-import { useToast } from "../Toasts";
-import { fmtDate } from "../../utils";
+import { api } from "../../services/api";
+import { useToast } from "../ui/Toasts";
+import { fmtDate } from "../../utils/format";
 
 const RATING_LABELS = {
   1: "Muito insatisfeito",

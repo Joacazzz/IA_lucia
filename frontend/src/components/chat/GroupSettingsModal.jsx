@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
-import { api } from "../../api";
-import Modal from "../Modal";
-import { useToast } from "../Toasts";
-import { UserAvatar } from "../../utils";
+import { api } from "../../services/api";
+import Modal from "../ui/Modal";
+import { useToast } from "../ui/Toasts";
+import { UserAvatar } from "../ui/Badges";
 import { ONLINE_BADGE } from "./constants";
 
 export default function GroupSettingsModal({

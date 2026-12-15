@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { api } from "../../api";
-import Modal from "../Modal";
-import { useToast } from "../Toasts";
+import { api } from "../../services/api";
+import Modal from "../ui/Modal";
+import { useToast } from "../ui/Toasts";
 
 export default function ConvertProtocolModal({ initial, deptos, isAdmin, onClose, onConverted }) {
   const toast = useToast();

@@ -1,4 +1,5 @@
-import { StatusBadge, WorkflowStateBadge, deptoLabel, fmtDate } from "../../utils";
+import { StatusBadge, WorkflowStateBadge } from "../ui/Badges";
+import { deptoLabel, fmtDate } from "../../utils/format";
 import { isProtocolClosed } from "./constants";
 
 export default function ProtocolTable({

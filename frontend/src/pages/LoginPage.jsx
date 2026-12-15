@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
-import { formatCpf, formatPhone, isValidCpf, onlyDigits } from "../utils";
-import ThemeToggle from "./ThemeToggle";
+import { api } from "../services/api";
+import { formatCpf, formatPhone, isValidCpf, onlyDigits } from "../utils/format";
+import ThemeToggle from "../components/ui/ThemeToggle";
 
 const EMPTY_REGISTER = {
   nome: "",

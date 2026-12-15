@@ -195,10 +195,12 @@ cmd_test() {
   echo "Executando lint (ruff), compileall e pytest em container Python 3.14..."
   podman run --rm \
     -v "$ROOT_DIR:/src:ro,z" \
-    -w /tmp/work \
+    -w /tmp \
     "$PY_IMAGE" \
     sh -c '
       set -eu
+      mkdir -p /tmp/work
+      cd /tmp/work
       cp -r /src/app /src/alembic /src/tests /src/alembic.ini /src/pyproject.toml /src/requirements.txt /src/requirements-dev.txt /tmp/work/
       pip install --no-cache-dir -q -r requirements-dev.txt
       python -m ruff check app tests alembic

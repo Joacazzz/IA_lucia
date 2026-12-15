@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../api";
-import ChartWidget from "../components/ChartWidget";
-import { StatusBadge, STATUSES, deptoLabel, fmtDate } from "../utils";
+import { api } from "../services/api";
+import ChartWidget from "../components/ui/ChartWidget";
+import { StatusBadge } from "../components/ui/Badges";
+import { STATUSES } from "../utils/constants";
+import { deptoLabel, fmtDate } from "../utils/format";
 
 // Paleta viva e orgânica para status e departamentos
 const STATUS_COLORS = [
