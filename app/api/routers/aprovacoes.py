@@ -4,23 +4,13 @@ import json
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import ValidationError
 from sqlalchemy import case, or_, select
 
-from ...core.access import protocol_departments, protocol_filter
 from ...core.config import settings
-from ...core.rbac import is_admin_or_master, is_master
+from ...core.rbac import is_admin_or_master
 from ...core.security import get_current_user, require_any_permission, require_permission
-from ...core.workflow import (
-    INTENT_RULES,
-    WORKFLOW_STATES,
-    WORKFLOW_TRANSITIONS,
-    apply_workflow_transition,
-    create_approval_request,
-    record_history,
-)
+from ...core.time import utcnow
 from ...db.database import get_db
-from ...db.documents import utcnow
 from ...db.models import ApprovalRequest, Department, Protocol
 from ...schemas import (
     ApprovalAction,
@@ -28,12 +18,24 @@ from ...schemas import (
     AprovacaoCreateIn,
     AprovacaoDecisaoIn,
     AprovacaoOut,
-    DepartamentoUpdate,
     SlaScanOut,
 )
+from ...services.access_service import protocol_departments, protocol_filter
+from ...services.department_rules import (
+    ensure_department_master_permission,
+    sanitize_department_config_payload,
+)
 from ...services.memory import generate_protocol_snapshot
-from ...services.realtime import manager
+from ...services.realtime_service import manager
 from ...services.sla_worker import dispatch_webhook, scan_deadlines_and_escalate
+from ...services.workflow_service import (
+    INTENT_RULES,
+    WORKFLOW_STATES,
+    WORKFLOW_TRANSITIONS,
+    apply_workflow_transition,
+    create_approval_request,
+    record_history,
+)
 
 router = APIRouter(prefix="/aprovacoes", tags=["Aprovações"])
 workflows_router = APIRouter(prefix="/workflows", tags=["Workflows"])
@@ -43,31 +45,8 @@ def _utc_now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
-_CONFIG_ALLOWED_FIELDS = frozenset({
-    "nome", "icone", "ramal", "email", "horario", "descricao", "ativo", "sla_horas", "auto_atribuicao",
-})
-_CONFIG_MASTER_ONLY_FIELDS = frozenset({
-    "nome", "icone", "ramal", "email", "horario", "descricao", "ativo",
-})
 _ALLOWED_CLOSE_STATUS = frozenset({"Resolvido", "Cancelado"})
 _MAX_PAYLOAD_BYTES = 16_384
-
-
-def _sanitize_config_payload(payload: dict) -> dict:
-    """Valida o payload de alteração de setor pelo mesmo schema do PATCH (anti mass-assignment)."""
-    unknown = set(payload or {}) - _CONFIG_ALLOWED_FIELDS
-    if unknown:
-        raise HTTPException(400, f"Campos não permitidos na configuração: {', '.join(sorted(unknown))}.")
-    try:
-        validated = DepartamentoUpdate.model_validate(payload or {})
-    except ValidationError as exc:
-        raise HTTPException(422, "Payload de configuração inválido.") from exc
-    cleaned = validated.model_dump(exclude_unset=True, include=set(_CONFIG_ALLOWED_FIELDS))
-    if "nome" in cleaned and not (cleaned["nome"] or "").strip():
-        raise HTTPException(400, "O nome do departamento não pode ficar vazio.")
-    if "ativo" in cleaned and cleaned["ativo"] is None:
-        raise HTTPException(400, "O campo ativo não pode ser nulo.")
-    return cleaned
 
 
 def _approval_scope_filter(user: dict):
@@ -138,14 +117,14 @@ def solicitar_aprovacao(
         )
         if not dept:
             raise HTTPException(404, "Departamento não encontrado.")
-        payload = _sanitize_config_payload(payload)
+        payload = sanitize_department_config_payload(payload)
         if not payload:
             raise HTTPException(400, "Informe ao menos um campo de configuração.")
-        if (_CONFIG_MASTER_ONLY_FIELDS & payload.keys()) and not is_master(user):
-            raise HTTPException(
-                403,
-                "Somente usuários MASTER podem solicitar alterações cadastrais do departamento.",
-            )
+        ensure_department_master_permission(
+            user,
+            payload.keys(),
+            "Somente usuários MASTER podem solicitar alterações cadastrais do departamento.",
+        )
     if body.acao == "encerrar_protocolo_critico" and "target_status" in payload:
         if payload["target_status"] not in _ALLOWED_CLOSE_STATUS:
             raise HTTPException(400, "target_status inválido (use Resolvido ou Cancelado).")
@@ -307,12 +286,12 @@ def aprovar(
             raise HTTPException(404, "Departamento associado à configuração não encontrado.")
         if not ({"departamentos.update"} & set(user.get("permissoes") or [])):
             raise HTTPException(403, "Aprovar alterações de configuração exige departamentos.update.")
-        config_payload = _sanitize_config_payload(approval.payload or {})
-        if (_CONFIG_MASTER_ONLY_FIELDS & config_payload.keys()) and not is_master(user):
-            raise HTTPException(
-                403,
-                "Somente usuários MASTER podem aprovar alterações cadastrais do departamento.",
-            )
+        config_payload = sanitize_department_config_payload(approval.payload or {})
+        ensure_department_master_permission(
+            user,
+            config_payload.keys(),
+            "Somente usuários MASTER podem aprovar alterações cadastrais do departamento.",
+        )
         if "sla_horas" in config_payload:
             departamento.sla_horas = config_payload["sla_horas"]
         if "auto_atribuicao" in config_payload and config_payload["auto_atribuicao"] is not None:

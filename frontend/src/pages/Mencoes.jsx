@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api";
-import { useToast } from "../components/Toasts";
+import { api } from "../services/api";
+import { useToast } from "../components/ui/Toasts";
 
 function dataFormatada(value) {
   return new Date(value).toLocaleString("pt-BR", {

@@ -6,9 +6,8 @@ from sqlalchemy.exc import IntegrityError
 from ...core.config import settings
 from ...core.rbac import is_master
 from ...core.security import require_permission
-from ...core.workflow import create_approval_request
+from ...core.time import utcnow
 from ...db.database import get_db
-from ...db.documents import utcnow
 from ...db.models import Department, Holiday
 from ...schemas import (
     AprovacaoOut,
@@ -18,10 +17,14 @@ from ...schemas import (
     FeriadoIn,
     FeriadoOut,
 )
-from ...services.realtime import manager
+from ...services.department_rules import (
+    ensure_department_master_permission,
+    validate_department_update_fields,
+)
+from ...services.realtime_service import manager
+from ...services.workflow_service import create_approval_request
 
 router = APIRouter(prefix="/departamentos", tags=["Departamentos"])
-_MASTER_ONLY_FIELDS = frozenset({"nome", "icone", "ramal", "email", "horario", "descricao", "ativo"})
 
 
 @router.get("", response_model=list[DepartamentoOut])
@@ -154,17 +157,12 @@ def atualizar(
     solicitar_aprovacao = campos.pop("solicitar_aprovacao", False)
     motivo = campos.pop("motivo", None)
 
-    if (_MASTER_ONLY_FIELDS & campos.keys()) and not is_master(_user):
-        raise HTTPException(
-            403,
-            "Somente usuários MASTER podem editar configurações cadastrais do departamento.",
-        )
-    if "nome" in campos and (campos["nome"] is None or not campos["nome"].strip()):
-        raise HTTPException(400, "O nome do departamento não pode ficar vazio.")
-    if "ativo" in campos and campos["ativo"] is None:
-        raise HTTPException(400, "O campo ativo não pode ser nulo.")
-    if "auto_atribuicao" in campos and campos["auto_atribuicao"] is None:
-        raise HTTPException(400, "O campo auto_atribuicao não pode ser nulo.")
+    ensure_department_master_permission(
+        _user,
+        campos.keys(),
+        "Somente usuários MASTER podem editar configurações cadastrais do departamento.",
+    )
+    validate_department_update_fields(campos)
 
     if campos and (solicitar_aprovacao or settings.REQUIRE_APPROVAL_FOR_CONFIG_CHANGES):
         approval, ws_event = create_approval_request(

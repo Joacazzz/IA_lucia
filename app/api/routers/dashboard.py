@@ -4,12 +4,12 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends
 from sqlalchemy import Date, cast, func, select
 
-from ...core.access import protocol_filter
 from ...core.config import settings
 from ...core.security import require_any_permission
 from ...db.database import get_db
 from ...db.models import Protocol
 from ...schemas import DiaTotal, ResumoOut
+from ...services.access_service import protocol_filter
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 _TZ = ZoneInfo(settings.TIMEZONE)

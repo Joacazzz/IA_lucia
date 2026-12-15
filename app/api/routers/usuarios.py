@@ -5,7 +5,7 @@ from ...core.security import require_any_permission, resolve_user
 from ...db.database import get_db
 from ...db.models import User
 from ...schemas import UsuarioAprovarIn, UsuarioIn, UsuarioOut, UsuarioResetSenhaIn, UsuarioUpdate
-from ...services.realtime import manager
+from ...services.realtime_service import manager
 from ...services.user_service import UserService
 
 router = APIRouter(prefix="/usuarios", tags=["Usuários"])

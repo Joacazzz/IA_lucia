@@ -7,9 +7,9 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, select
 
-from app.core.sla import calculate_sla_due_at, count_business_seconds, extend_sla_due_at
 from app.db import database
 from app.db.models import Protocol
+from app.services.sla_service import calculate_sla_due_at, count_business_seconds, extend_sla_due_at
 from app.services.sla_worker import scan_deadlines_and_escalate
 
 _TZ = ZoneInfo("America/Sao_Paulo")

@@ -23,7 +23,7 @@ from ...core.security import (
     verify_password,
 )
 from ...db.database import get_db
-from ...db.documents import utcnow
+from ...core.time import utcnow
 from ...db.models import LoginAttempt, PasswordResetToken, Protocol, Role, User
 from ...schemas import (
     CadastroIn,
@@ -37,7 +37,7 @@ from ...schemas import (
     WSTicketOut,
 )
 from ...services.email_service import send_password_reset_email
-from ...services.realtime import manager
+from ...services.realtime_service import manager
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 log = logging.getLogger("lucia.auth")

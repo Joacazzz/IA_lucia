@@ -9,7 +9,7 @@ from ..core.rbac import (
     PRIVILEGED_ADMIN_ONLY_PERMISSIONS,
 )
 from ..core.security import hash_password, resolve_user
-from ..db.documents import utcnow
+from ..core.time import utcnow
 from ..db.models import Department, Protocol, ProtocolHistory, Role, User
 from ..schemas import UsuarioIn, UsuarioUpdate
 

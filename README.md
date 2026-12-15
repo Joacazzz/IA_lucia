@@ -90,38 +90,65 @@ e um painel em **React + Vite**, com comunicação bidirecional via **WebSocket*
 
 ```text
 app/
-├── main.py                 # ponto de entrada da API (uvicorn app.main:app), middlewares e WebSocket /ws
-├── api/routers/            # endpoints FastAPI:
-│   ├── aprovacoes.py       # aprovações human-in-the-loop e regras/scan de workflow/SLA
-│   ├── auth.py             # login, auto-cadastro, perfil (/auth/me), troca e recuperação de senha, ws-ticket
-│   ├── chat.py             # chat interno 2.0 (contatos, DM, grupos, replies, edições, reações, busca, anexos e conversão)
-│   ├── dashboard.py        # métricas operacionais, SLA e CSAT
-│   ├── departamentos.py    # gestão de setores, auto-atribuição, modelos de protocolo e feriados
-│   ├── memoria.py          # memória contextual, snapshots e auditoria MASTER
-│   ├── notificacoes.py     # central de notificações persistidas e menções
-│   ├── protocolos.py       # fila, filtros avançados, workflow, SLA pausável, CSAT, modelos, comentários e anexos
-│   ├── roles.py            # catálogo de permissões e criação de roles
-│   └── usuarios.py         # gestão e aprovação de usuários com travas RBAC
-├── core/                   # config, middleware HTTP, segurança, RBAC, acesso, SLA útil, auto-atribuição e workflow
-├── db/                     # modelos SQLAlchemy, sessão e seed inicial
-├── migrations/             # utilitário de migração SQLite -> PostgreSQL
-├── services/               # WebSocket manager, UserService, MemoryService, EmailService, Notifications e SLA worker
-└── schemas.py              # modelos Pydantic de entrada e saída
+├── main.py                 # ponto de entrada da API (uvicorn app.main:app), lifespan e middlewares
+├── api/
+│   ├── ws.py               # endpoint WebSocket /ws (presença, chat em tempo real e contexto curto)
+│   └── routers/            # endpoints FastAPI (camada HTTP fina delegando para services):
+│       ├── aprovacoes.py   # aprovações human-in-the-loop e regras/scan de workflow/SLA
+│       ├── auth.py         # login, auto-cadastro, perfil (/auth/me), troca e recuperação de senha, ws-ticket
+│       ├── chat.py         # chat interno 2.0 (contatos, DM, grupos, replies, edições, reações, busca, anexos e conversão)
+│       ├── dashboard.py    # métricas operacionais, SLA e CSAT
+│       ├── departamentos.py# gestão de setores, auto-atribuição, modelos de protocolo e feriados
+│       ├── memoria.py      # memória contextual, snapshots e auditoria MASTER
+│       ├── notificacoes.py # central de notificações persistidas e menções
+│       ├── protocolos.py   # fila, filtros avançados, workflow, SLA pausável, CSAT, modelos, comentários e anexos
+│       ├── roles.py        # catálogo de permissões e criação de roles
+│       └── usuarios.py     # gestão e aprovação de usuários com travas RBAC
+├── core/                   # infraestrutura transversal: config, middleware HTTP, segurança, RBAC e tempo (utcnow)
+├── db/
+│   ├── database.py         # engine e sessão SQLAlchemy
+│   ├── seed.py             # carga inicial idempotente
+│   └── models/             # modelos SQLAlchemy separados por domínio (user, department, protocol, chat, memory, notification)
+├── schemas/                # schemas Pydantic separados por domínio (common, auth, departamentos, protocolos, memoria, chat, notificacoes, dashboard)
+├── services/               # regras de negócio e serviços compartilhados:
+│   ├── memory/             # pacote de memória contextual (embeddings, short_term, long_term, snapshots, service)
+│   ├── access_service.py   # filtros row-level de visibilidade de protocolos
+│   ├── assignment_service.py# auto-atribuição por menor carga
+│   ├── attachments_service.py# validação/sanitização unificada de anexos (protocolos e chat)
+│   ├── chat_service.py     # persistência, hidratação e regras do chat interno
+│   ├── department_rules.py # regras compartilhadas de campos restritos a MASTER
+│   ├── email_service.py    # envio SMTP de recuperação de senha
+│   ├── notification_service.py# persistência de notificações
+│   ├── protocol_service.py # lógica de protocolos, templates, comentários, histórico e CSAT
+│   ├── realtime_service.py # WebSocket manager e presença em memória
+│   ├── sla_service.py      # cálculo de SLA em horas úteis, pausas e feriados
+│   ├── sla_worker.py       # worker de varredura de prazos e webhooks anti-SSRF
+│   ├── user_service.py     # regras de usuários e travas RBAC
+│   └── workflow_service.py # máquina de estados, intenções e handoff intersetorial
+└── migrations/             # utilitário de migração SQLite -> PostgreSQL
 alembic/versions/           # migrações versionadas (0001 a 0020_chat_v2)
+docs/                       # histórico de refatoração e decisões arquiteturais (REFATORACAO.md)
 .github/workflows/          # ci.yml (lint, Postgres 17, rollback, smoke test, Docker, CI Gate) e cd.yml (deploy pós-CI)
 frontend/
 ├── nginx.conf              # roteamento SPA (fallback /index.html) e headers de segurança em produção
 └── src/
-    ├── components/         # LoginPage, Modal, AttachmentPreviewModal, Toasts, ThemeToggle, ChartWidget
+    ├── services/           # api.js (cliente HTTP, sessão e URL WebSocket)
+    ├── hooks/              # useRealtime, useDebounced
+    ├── utils/              # constants.js, format.js, files.js, id.js
+    ├── components/
+    │   ├── ui/             # Badges, Modal, AttachmentPreviewModal, Toasts, ThemeToggle, ChartWidget
     │   ├── chat/           # ChatSidebar, ChatMessageList, ChatComposer, EmojiPickerPopover, GroupSettingsModal, modais e constants
-    │   └── protocolos/     # ProtocolTable, ProtocolFiltersBar, ProtocolDetail, ProtocolWorkflowPanel, ProtocolHistorySection, ProtocolCsatBox, NewProtocolModal e constants
-    ├── hooks/              # useRealtime (WebSocket com reconexão)
-    └── pages/              # Dashboard, Protocolos, Chat, Aprovacoes, Memoria,
+    │   ├── departamentos/  # DepartamentoCard, DepartmentFormModal, HolidaysSection, TemplatesSection
+    │   ├── memoria/        # SemanticSearchSection, ShortTermMemorySection, LongTermMemorySection, SnapshotsSection, MemoryAuditSection
+    │   ├── protocolos/     # ProtocolTable, ProtocolFiltersBar, ProtocolDetail, ProtocolWorkflowPanel, ProtocolHistorySection, ProtocolCsatBox, NewProtocolModal e constants
+    │   └── usuarios/       # UsersTable, UserFormModal, ResetPasswordModal, UserActionModals
+    └── pages/              # LoginPage, Dashboard, Protocolos, Chat, Aprovacoes, Memoria,
                             # Usuarios, Departamentos, Roles, Mencoes, Notificacoes, Perfil
 tests/
-├── api/                    # testes de endpoints, chat 2.0, anexos, cadastro, reset de senha, SLA/pausa, auto-atribuição, CSAT, notificações, segurança e config
+├── api/                    # testes integrados de endpoints, chat 2.0, anexos, cadastro, reset de senha, SLA/pausa, auto-atribuição, CSAT e notificações
 ├── migrations/             # testes do Alembic e do importador SQLite -> PostgreSQL
-└── rbac/                   # testes da matriz de roles e das 4 travas de serviço
+├── rbac/                   # testes da matriz de roles e das 4 travas de serviço
+└── unit/                   # testes unitários de configuração e hardening de segurança
 ```
 
 ## Executar localmente com Docker
@@ -526,4 +553,4 @@ para respeitar o IP encaminhado pelo proxy reverso no rate-limit. Use essa flag
 apenas atrás de um proxy confiável.
 
 Para histórico de decisões arquiteturais e melhorias anteriores, consulte
-[REFATORACAO.md](./REFATORACAO.md).
+[docs/REFATORACAO.md](./docs/REFATORACAO.md).

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { api, WS_URL } from "../api";
+import { api, WS_URL } from "../services/api";
 
 /** WebSocket autenticado, com reconexão exponencial, ping e envio JSON. */
 export function useRealtime(token, onMessage, onStatus) {

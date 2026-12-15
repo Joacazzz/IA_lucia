@@ -3,12 +3,12 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, update
 
-from ...core.access import protocol_filter
 from ...core.security import require_any_permission, require_permission
+from ...core.time import utcnow
 from ...db.database import get_db
-from ...db.documents import utcnow
 from ...db.models import MentionNotification, Protocol, ProtocolHistory, UserNotification
 from ...schemas import MencaoListaOut, MencaoOut, NotificacaoListaOut, NotificacaoOut
+from ...services.access_service import protocol_filter
 
 router = APIRouter(prefix="/notificacoes", tags=["Notificações"])
 

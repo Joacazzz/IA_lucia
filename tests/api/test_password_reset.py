@@ -11,7 +11,7 @@ from app.api.routers import auth as auth_router
 from app.core.config import Settings
 from app.core.security import password_reset_digest
 from app.db import database
-from app.db.documents import utcnow
+from app.core.time import utcnow
 from app.db.models import LoginAttempt, PasswordResetToken, User
 from app.services import email_service
 

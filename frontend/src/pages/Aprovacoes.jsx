@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api";
-import { useToast } from "../components/Toasts";
-import { TRIGGER_LABELS, fmtDate } from "../utils";
+import { api } from "../services/api";
+import { useToast } from "../components/ui/Toasts";
+import { TRIGGER_LABELS } from "../utils/constants";
+import { fmtDate } from "../utils/format";
 
 const ACTION_LABELS = {
   encerrar_protocolo_critico: "Encerrar protocolo crítico",

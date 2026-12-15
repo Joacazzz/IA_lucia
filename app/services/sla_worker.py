@@ -11,14 +11,14 @@ from typing import Callable, Optional
 
 from sqlalchemy import select
 
-from ..core.access import protocol_departments
 from ..core.config import settings
-from ..core.workflow import record_history
+from ..core.time import utcnow
 from ..db import database
-from ..db.documents import utcnow
 from ..db.models import Protocol
-from .notifications import notify_sla_event
-from .realtime import manager
+from .access_service import protocol_departments
+from .notification_service import notify_sla_event
+from .realtime_service import manager
+from .workflow_service import record_history
 
 log = logging.getLogger("lucia.sla_worker")
 

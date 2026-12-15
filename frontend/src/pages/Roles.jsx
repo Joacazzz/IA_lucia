@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../api";
-import Modal from "../components/Modal";
-import { useToast } from "../components/Toasts";
+import { api } from "../services/api";
+import Modal from "../components/ui/Modal";
+import { useToast } from "../components/ui/Toasts";
 
 const EMPTY_FORM = { chave: "", nome: "", descricao: "", permissoes: [] };
 

@@ -1,15 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../api";
-import { useToast } from "../components/Toasts";
-import {
-  PRESENCE_STATUSES,
-  PresenceBadge,
-  UserAvatar,
-  formatCpf,
-  formatPhone,
-  onlyDigits,
-  resizeImageToDataUrl,
-} from "../utils";
+import { api } from "../services/api";
+import { PresenceBadge, UserAvatar } from "../components/ui/Badges";
+import { useToast } from "../components/ui/Toasts";
+import { PRESENCE_STATUSES } from "../utils/constants";
+import { resizeImageToDataUrl } from "../utils/files";
+import { formatCpf, formatPhone, onlyDigits } from "../utils/format";
 
 export default function Perfil({ user, deptosByKey, onUserUpdated, onOpenPasswordModal }) {
   const toast = useToast();

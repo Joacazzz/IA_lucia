@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { api } from "../../api";
-import AttachmentPreviewModal from "../AttachmentPreviewModal";
-import { useToast } from "../Toasts";
-import { StatusBadge, WorkflowStateBadge, deptoLabel, fmtDate } from "../../utils";
+import { api } from "../../services/api";
+import AttachmentPreviewModal from "../ui/AttachmentPreviewModal";
+import { useToast } from "../ui/Toasts";
+import { StatusBadge, WorkflowStateBadge } from "../ui/Badges";
+import { deptoLabel, fmtDate } from "../../utils/format";
 import ProtocolCsatBox from "./ProtocolCsatBox";
 import ProtocolHistorySection from "./ProtocolHistorySection";
 import ProtocolWorkflowPanel from "./ProtocolWorkflowPanel";

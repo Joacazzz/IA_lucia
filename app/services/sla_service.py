@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
-from .config import settings
+from ..core.config import settings
 
 _DEFAULT_WEEKDAYS = frozenset({0, 1, 2, 3, 4})  # Segunda a Sexta
 _DEFAULT_INTERVALS: tuple[tuple[dt.time, dt.time], ...] = (

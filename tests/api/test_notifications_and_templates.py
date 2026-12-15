@@ -4,7 +4,7 @@ import uuid
 from sqlalchemy import select
 
 from app.db import database
-from app.db.documents import utcnow
+from app.core.time import utcnow
 from app.db.models import Protocol
 from app.services.sla_worker import scan_deadlines_and_escalate
 

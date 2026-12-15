@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
-import AttachmentPreviewModal from "../components/AttachmentPreviewModal";
-import { useToast } from "../components/Toasts";
+import { api } from "../services/api";
+import AttachmentPreviewModal from "../components/ui/AttachmentPreviewModal";
+import { useToast } from "../components/ui/Toasts";
 import ChatComposer from "../components/chat/ChatComposer";
 import ChatMessageList from "../components/chat/ChatMessageList";
 import ChatSidebar from "../components/chat/ChatSidebar";
@@ -17,7 +17,7 @@ import {
   fmtTime,
   resolveFileMime,
 } from "../components/chat/constants";
-import { useDebounced } from "../utils";
+import { useDebounced } from "../hooks/useDebounced";
 
 function computeOnlineStatus(isOnline, statusPresenca) {
   if (!isOnline) return "OFFLINE";
