@@ -44,6 +44,7 @@ from .attachments_service import decode_chat_attachment
 from .notification_service import notify_department
 from .realtime_service import manager
 from .sla_service import compute_department_sla_due_at
+from .webhooks import build_protocol_alert_payload
 from .workflow_service import record_history
 
 _TZ = ZoneInfo(settings.TIMEZONE)
@@ -1154,4 +1155,18 @@ def convert_conversation_to_protocol(
         "message_ids": [m.id for m in selected_messages],
         "protocolo_numero": p.numero,
     }
-    return p, broadcast_event, dm_converted_event, participants
+    alert_payload = None
+    if p.critico:
+        alert_payload = build_protocol_alert_payload(
+            p,
+            tipo="novo_protocolo_critico",
+            severidade="critical",
+            mensagem=(
+                f"Protocolo crítico {p.numero} aberto (via Chat por {user['nome']}): "
+                f"{deptos_by_key[origem].nome} → {depto_destino.nome}"
+            ),
+            origem_nome=deptos_by_key[origem].nome,
+            destino_nome=depto_destino.nome,
+            extra={"origem_chat_conversation_id": conv.id},
+        )
+    return p, broadcast_event, dm_converted_event, participants, alert_payload

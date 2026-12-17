@@ -122,13 +122,25 @@ app/
 │   ├── protocol_service.py # lógica de protocolos, templates, comentários, histórico e CSAT
 │   ├── realtime_service.py # WebSocket manager e presença em memória
 │   ├── sla_service.py      # cálculo de SLA em horas úteis, pausas e feriados
-│   ├── sla_worker.py       # worker de varredura de prazos e webhooks anti-SSRF
+│   ├── sla_worker.py       # worker de varredura de prazos e escalonamento
 │   ├── user_service.py     # regras de usuários e travas RBAC
+│   ├── webhooks.py         # serviço de webhooks HMAC-SHA256 com retries/backoff e anti-SSRF
 │   └── workflow_service.py # máquina de estados, intenções e handoff intersetorial
 └── migrations/             # utilitário de migração SQLite -> PostgreSQL
 alembic/versions/           # migrações versionadas (0001 a 0020_chat_v2)
-docs/                       # histórico de refatoração e decisões arquiteturais (REFATORACAO.md)
-.github/workflows/          # ci.yml (lint, Postgres 17, rollback, smoke test, Docker, CI Gate) e cd.yml (deploy pós-CI)
+deploy/
+└── Caddyfile               # proxy reverso de produção (HTTP LAN / HTTPS Let's Encrypt + WebSocket)
+docs/
+├── PROXMOX_DEPLOY.md       # guia completo de deploy em produção no Proxmox VE
+├── HERMES_INTEGRATION.md   # integração privada Lucía <-> Hermes (webhooks HMAC + API Key restrita)
+└── REFATORACAO.md          # histórico de refatoração e decisões arquiteturais
+scripts/
+├── proxmox-deploy.sh       # bootstrap, preflight check, up, update e restore no Proxmox VE
+├── backup-postgres.sh      # backup comprimido (pg_dump + gzip -t + retenção) compatível com cron
+└── run-podman.sh           # execução local e suíte de testes via Podman (Linux/Fedora)
+docker-compose.prod.yml     # stack de produção (PostgreSQL 17 + API + Frontend + Caddy)
+.env.prod.example           # modelo de variáveis de ambiente para produção (Proxmox VE)
+.github/workflows/          # ci.yml (lint, Postgres 17, rollback, smoke test, Docker, Caddy/Compose, CI Gate) e cd.yml (deploy pós-CI)
 frontend/
 ├── nginx.conf              # roteamento SPA (fallback /index.html) e headers de segurança em produção
 └── src/
@@ -340,6 +352,14 @@ As variáveis abaixo podem ser configuradas via ambiente ou arquivo `.env` na ra
 | `STALLED_PROTOCOL_HOURS` | `24` | Horas sem atualização para sinalizar protocolo parado. |
 | `ALERT_WEBHOOK_URL` | `""` | Webhook HTTP(S) opcional para alertas operacionais (anti-SSRF: apenas a URL configurada é aceita). |
 | `ALERT_WEBHOOK_SECRET` | `""` | Segredo HMAC opcional para assinar chamadas (`X-Lucia-Signature`). |
+| `ALERT_WEBHOOK_TIMEOUT_SECONDS` | `5` | Timeout por tentativa de envio de webhook (em segundos). |
+| `ALERT_WEBHOOK_MAX_RETRIES` | `3` | Número máximo de tentativas de webhook em erros transitórios (408/429/5xx/rede). |
+| `ALERT_WEBHOOK_RETRY_BACKOFF_SECONDS` | `1.0` | Base de backoff exponencial entre tentativas de webhook. |
+| `HERMES_API_KEY` | `""` | API Key opcional (`X-API-Key` / `Bearer`) com escopo restrito (ler, abrir e comentar protocolos) para o agente Hermes. |
+| `HERMES_ACTOR_NAME` | `"Agente Hermes"` | Nome exibido nos protocolos e comentários registrados pela conta de serviço do Hermes. |
+| `HERMES_TENANT_KEY` | `"default"` | Tenant associado à conta de serviço do Hermes. |
+| `HERMES_DEFAULT_ORIGIN_DEPARTMENT` | `"ti"` | Departamento de origem padrão quando o Hermes abrir protocolo sem informar origem. |
+| `HERMES_WEBHOOK_ECHO_SELF` | `false` | Impede loop de webhook quando o próprio Hermes abre protocolo crítico. |
 | `REQUIRE_APPROVAL_FOR_CONFIG_CHANGES` | `false` | Exige aprovação humana para alterações de configuração. |
 | `MEMORY_SHORT_TERM_TTL_SECONDS` | `3600` | TTL da memória efêmera de curto prazo. |
 | `MEMORY_SHORT_TERM_MAX_ITEMS` | `40` | Limite de itens na janela de curto prazo. |
@@ -538,7 +558,23 @@ npm run build
 
 ## Deploy
 
-Para produção, configure `DATABASE_URL` (PostgreSQL gerenciado), `SECRET_KEY`,
+### Produção em VM Linux / Proxmox VE (recomendado para rede interna / on-premise)
+
+O projeto inclui uma stack completa de produção em [docker-compose.prod.yml](./docker-compose.prod.yml) com **PostgreSQL 17**, **FastAPI** (usuário não-root), **React/Nginx** e **Caddy** (HTTP LAN ou HTTPS automático via Let's Encrypt, com suporte nativo a WebSocket em `/api/ws` e `VITE_API_URL=/api`).
+
+Consulte o passo a passo completo em [docs/PROXMOX_DEPLOY.md](./docs/PROXMOX_DEPLOY.md):
+
+```bash
+./scripts/proxmox-deploy.sh init --ip 192.168.1.50
+./scripts/proxmox-deploy.sh check
+./scripts/proxmox-deploy.sh up
+```
+
+Para integrar o agente **Hermes** via VLAN/rede privada no Proxmox VE (webhooks assinados com HMAC-SHA256 + `HERMES_API_KEY` de menor privilégio), consulte [docs/HERMES_INTEGRATION.md](./docs/HERMES_INTEGRATION.md).
+
+### Deploy em nuvem (Render ou PaaS)
+
+Para produção em PaaS, configure `DATABASE_URL` (PostgreSQL gerenciado), `SECRET_KEY`,
 `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CORS_ORIGINS`, `FRONTEND_URL` e as credenciais
 `SMTP_*` para recuperação de senha (veja [render.yaml](./render.yaml)). Desative
 `ENABLE_API_DOCS=false` e ative `ENABLE_HSTS=true` atrás de HTTPS. Não utilize as

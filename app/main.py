@@ -2,9 +2,11 @@ import asyncio
 from contextlib import asynccontextmanager
 import logging
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from .api import ws
 from .api.routers import (
@@ -21,6 +23,7 @@ from .api.routers import (
 )
 from .core.config import settings
 from .core.middleware import MaxBodySizeMiddleware, SecurityHeadersMiddleware
+from .db.database import get_db
 from .db.seed import init_db
 from .services.sla_worker import run_sla_worker_loop
 
@@ -60,7 +63,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.origins,
     allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
     expose_headers=["X-Total-Count"],
 )
 app.add_middleware(SecurityHeadersMiddleware, hsts=settings.ENABLE_HSTS)
@@ -79,5 +82,9 @@ def raiz():
 
 
 @app.get("/health", tags=["Sistema"])
-def health():
-    return {"status": "ok"}
+def health(db=Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        raise HTTPException(503, "Banco de dados indisponível.") from exc
+    return {"status": "ok", "database": "ok"}

@@ -6,7 +6,19 @@ export const API_CONFIG_ERROR = API_URL
 
 const API = API_URL.replace(/\/$/, "");
 
-export const WS_URL = API ? API.replace(/^http/, "ws") + "/ws" : "";
+function resolveWsUrl(apiBase) {
+  if (!apiBase) return "";
+  if (/^https?:\/\//i.test(apiBase)) {
+    return apiBase.replace(/^http/i, "ws") + "/ws";
+  }
+  if (typeof window !== "undefined" && apiBase.startsWith("/")) {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}${apiBase}/ws`;
+  }
+  return apiBase + "/ws";
+}
+
+export const WS_URL = resolveWsUrl(API);
 
 const KEY_TOKEN = "lucia_token";
 const KEY_USER = "lucia_user";

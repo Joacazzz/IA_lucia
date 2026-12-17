@@ -5,7 +5,7 @@ from typing import Optional
 
 import jwt
 from fastapi import Depends, HTTPException
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 from passlib.context import CryptContext
 from sqlalchemy import delete, select, update
 
@@ -18,8 +18,17 @@ ALGORITHM = "HS256"
 
 _pwd = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__rounds=12)
 _bearer = HTTPBearer(auto_error=False)
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 WS_TICKET_TTL_SECONDS = 60
 PASSWORD_RESET_TOKEN_BYTES = 32
+HERMES_SERVICE_PERMISSIONS = tuple(sorted({
+    "protocolos.read",
+    "protocolos.read_all",
+    "protocolos.create",
+    "protocolos.comment",
+    "departamentos.read",
+    "dashboard.read",
+}))
 
 
 def hash_password(plain: str) -> str:
@@ -145,6 +154,42 @@ def _unauthorized() -> HTTPException:
     return HTTPException(401, "Token inválido ou expirado.", headers={"WWW-Authenticate": "Bearer"})
 
 
+def _match_hermes_api_key(candidate: Optional[str]) -> bool:
+    configured = (settings.HERMES_API_KEY or "").strip()
+    if not configured or not candidate:
+        return False
+    return secrets.compare_digest(candidate.strip(), configured)
+
+
+def build_hermes_service_principal() -> dict:
+    """Principal sintético com escopo mínimo para o agente Hermes (ler, abrir, comentar)."""
+    nome = (settings.HERMES_ACTOR_NAME or "Agente Hermes").strip() or "Agente Hermes"
+    tenant = (settings.HERMES_TENANT_KEY or "default").strip() or "default"
+    dept = (settings.HERMES_DEFAULT_ORIGIN_DEPARTMENT or "").strip() or None
+    return {
+        "id": None,
+        "nome": nome,
+        "email": "hermes@service.local",
+        "papel": "service_agent",
+        "papel_nome": "Agente de Integração",
+        "tenant_key": tenant,
+        "departamento_chave": dept,
+        "departamento_nome": None,
+        "departamento_icone": None,
+        "status_presenca": "disponivel",
+        "ativo": True,
+        "is_service": True,
+        "service_name": "hermes",
+        "permissoes": list(HERMES_SERVICE_PERMISSIONS),
+    }
+
+
+def ensure_human_user(user: dict) -> dict:
+    if user.get("is_service"):
+        raise HTTPException(403, "Esta operação não está disponível para contas de serviço.")
+    return user
+
+
 def resolve_user(user: dict, db) -> dict:
     if isinstance(user, User):
         resolved = {column.name: getattr(user, column.name) for column in User.__table__.columns}
@@ -170,10 +215,17 @@ def resolve_user(user: dict, db) -> dict:
 
 def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+    api_key: Optional[str] = Depends(_api_key_header),
     db=Depends(get_db),
 ) -> dict:
+    if api_key is not None:
+        if not _match_hermes_api_key(api_key):
+            raise _unauthorized()
+        return build_hermes_service_principal()
     if not credentials:
         raise _unauthorized()
+    if _match_hermes_api_key(credentials.credentials):
+        return build_hermes_service_principal()
     payload = decode_token(credentials.credentials)
     email = payload.get("sub") if payload else None
     if not email:

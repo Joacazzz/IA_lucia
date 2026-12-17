@@ -7,12 +7,13 @@ from ..db.models import Protocol
 def protocol_filter(user: dict):
     tenant = user.get("tenant_key") or "default"
     base = [Protocol.tenant_key == tenant]
-    if is_admin_or_master(user):
+    perms = set(user.get("permissoes") or [])
+    if is_admin_or_master(user) or "protocolos.read_all" in perms:
         return base
     # Trava 3 (Row-Level): USER vê estritamente os protocolos criados por ele.
     if user.get("papel") == "user" or (
         not has_queue_access(user)
-        and "protocolos.update" not in set(user.get("permissoes") or [])
+        and "protocolos.update" not in perms
     ):
         return [*base, Protocol.criado_por_user_id == user["id"]]
     # OPERATOR (e atendente legado) acessa a fila operacional do setor + próprios protocolos.

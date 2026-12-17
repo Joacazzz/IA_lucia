@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, update
 
-from ...core.security import require_any_permission, require_permission
+from ...core.security import ensure_human_user, require_any_permission, require_permission
 from ...core.time import utcnow
 from ...db.database import get_db
 from ...db.models import MentionNotification, Protocol, ProtocolHistory, UserNotification
@@ -22,6 +22,7 @@ def listar_notificacoes(
     db=Depends(get_db),
     user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
 ):
+    ensure_human_user(user)
     tenant = user.get("tenant_key") or "default"
     base = [
         UserNotification.recipient_user_id == user["id"],
@@ -69,6 +70,7 @@ def marcar_notificacao_lida(
     db=Depends(get_db),
     user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
 ):
+    ensure_human_user(user)
     tenant = user.get("tenant_key") or "default"
     item = db.scalar(
         select(UserNotification).where(
@@ -91,6 +93,7 @@ def marcar_todas_lidas(
     db=Depends(get_db),
     user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
 ):
+    ensure_human_user(user)
     tenant = user.get("tenant_key") or "default"
     agora = utcnow()
     result = db.execute(
@@ -124,6 +127,7 @@ def listar_mencoes(
     db=Depends(get_db),
     user: dict = Depends(require_permission("protocolos.read")),
 ):
+    ensure_human_user(user)
     unread_count = db.scalar(
         select(func.count())
         .select_from(MentionNotification)
@@ -160,6 +164,7 @@ def marcar_mencao_lida(
     db=Depends(get_db),
     user: dict = Depends(require_permission("protocolos.read")),
 ):
+    ensure_human_user(user)
     result = db.execute(
         select(MentionNotification, ProtocolHistory)
         .join(ProtocolHistory, ProtocolHistory.id == MentionNotification.history_id)

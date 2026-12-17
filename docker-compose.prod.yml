@@ -24,7 +24,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-lucia}
       POSTGRES_USER: ${POSTGRES_USER:-lucia}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       TZ: ${TIMEZONE:-America/Sao_Paulo}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -46,10 +46,15 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-lucia}:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env}@postgres:5432/${POSTGRES_DB:-lucia}
-      SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY no arquivo .env}
-      CORS_ORIGINS: ${CORS_ORIGINS:?Defina CORS_ORIGINS no arquivo .env}
-      FRONTEND_URL: ${FRONTEND_URL:?Defina FRONTEND_URL no arquivo .env}
+      DATABASE_URL: ""
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-lucia}
+      POSTGRES_USER: ${POSTGRES_USER:-lucia}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SECRET_KEY: ${SECRET_KEY}
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      FRONTEND_URL: ${FRONTEND_URL}
       ENABLE_HSTS: ${ENABLE_HSTS:-false}
       ENABLE_API_DOCS: ${ENABLE_API_DOCS:-false}
       TIMEZONE: ${TIMEZONE:-America/Sao_Paulo}
@@ -77,11 +82,17 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_URL: ${VITE_API_URL:?Defina VITE_API_URL no arquivo .env (ex.: http://192.168.1.50/api ou https://lucia.exemplo.com/api)}
+        VITE_API_URL: ${VITE_API_URL:-/api}
     restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:80/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - lucia_net
     logging: *default-logging
@@ -102,7 +113,7 @@ services:
       api:
         condition: service_healthy
       frontend:
-        condition: service_started
+        condition: service_healthy
     networks:
       - lucia_net
     logging: *default-logging

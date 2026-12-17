@@ -2,18 +2,25 @@
 import logging
 import secrets
 from functools import lru_cache
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger("lucia")
 
+_DEFAULT_LOCAL_DATABASE_URL = "postgresql+psycopg://lucia:lucia@localhost:5432/lucia"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    DATABASE_URL: str = "postgresql+psycopg://lucia:lucia@localhost:5432/lucia"
+    DATABASE_URL: str = ""
+    POSTGRES_HOST: str = ""
+    POSTGRES_PORT: int = 5432
+    POSTGRES_DB: str = "lucia"
+    POSTGRES_USER: str = "lucia"
+    POSTGRES_PASSWORD: str = ""
     SECRET_KEY: str = ""
     CORS_ORIGINS: str = ""
     TOKEN_HORAS: int = 8
@@ -30,7 +37,17 @@ class Settings(BaseSettings):
     STALLED_PROTOCOL_HOURS: int = 24
     ALERT_WEBHOOK_URL: str = ""
     ALERT_WEBHOOK_SECRET: str = ""
+    ALERT_WEBHOOK_TIMEOUT_SECONDS: int = 5
+    ALERT_WEBHOOK_MAX_RETRIES: int = 3
+    ALERT_WEBHOOK_RETRY_BACKOFF_SECONDS: float = 1.0
     REQUIRE_APPROVAL_FOR_CONFIG_CHANGES: bool = False
+
+    # Integração máquina-a-máquina com o agente Hermes (rede interna Proxmox).
+    HERMES_API_KEY: str = ""
+    HERMES_ACTOR_NAME: str = "Agente Hermes"
+    HERMES_TENANT_KEY: str = "default"
+    HERMES_DEFAULT_ORIGIN_DEPARTMENT: str = "ti"
+    HERMES_WEBHOOK_ECHO_SELF: bool = False
 
     # Memória contextual (curto prazo efêmero vs longo prazo persistente).
     MEMORY_SHORT_TERM_TTL_SECONDS: int = 3600
@@ -59,6 +76,19 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validar(self):
+        if not self.DATABASE_URL.strip():
+            if self.POSTGRES_HOST.strip():
+                if self.POSTGRES_PORT < 1 or self.POSTGRES_PORT > 65535:
+                    raise ValueError("POSTGRES_PORT deve estar entre 1 e 65535.")
+                user = quote(self.POSTGRES_USER, safe="")
+                password = quote(self.POSTGRES_PASSWORD, safe="")
+                db_name = quote(self.POSTGRES_DB, safe="")
+                auth = f"{user}:{password}" if self.POSTGRES_PASSWORD else user
+                self.DATABASE_URL = (
+                    f"postgresql+psycopg://{auth}@{self.POSTGRES_HOST.strip()}:{self.POSTGRES_PORT}/{db_name}"
+                )
+            else:
+                self.DATABASE_URL = _DEFAULT_LOCAL_DATABASE_URL
         if self.DATABASE_URL.startswith("postgres://"):
             self.DATABASE_URL = "postgresql+psycopg://" + self.DATABASE_URL[len("postgres://"):]
         elif self.DATABASE_URL.startswith("postgresql://"):
@@ -82,6 +112,12 @@ class Settings(BaseSettings):
             raise ValueError("SMTP_PORT deve estar entre 1 e 65535.")
         if self.SMTP_TIMEOUT_SECONDS < 1:
             raise ValueError("SMTP_TIMEOUT_SECONDS deve ser maior ou igual a 1.")
+        if self.ALERT_WEBHOOK_TIMEOUT_SECONDS < 1:
+            raise ValueError("ALERT_WEBHOOK_TIMEOUT_SECONDS deve ser maior ou igual a 1.")
+        if self.ALERT_WEBHOOK_MAX_RETRIES < 1:
+            raise ValueError("ALERT_WEBHOOK_MAX_RETRIES deve ser maior ou igual a 1.")
+        if self.ALERT_WEBHOOK_RETRY_BACKOFF_SECONDS < 0:
+            raise ValueError("ALERT_WEBHOOK_RETRY_BACKOFF_SECONDS não pode ser negativo.")
         return self
 
     @property

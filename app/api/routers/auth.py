@@ -14,6 +14,7 @@ from ...core.security import (
     WS_TICKET_TTL_SECONDS,
     consume_password_reset_token,
     create_token,
+    ensure_human_user,
     get_current_user,
     hash_password,
     issue_password_reset_token,
@@ -204,6 +205,7 @@ def criar_ws_ticket(
     user: dict = Depends(require_permission("protocolos.read")),
     db=Depends(get_db),
 ):
+    ensure_human_user(user)
     return {
         "ticket": issue_ws_ticket(user, db),
         "expires_in": WS_TICKET_TTL_SECONDS,
@@ -212,6 +214,7 @@ def criar_ws_ticket(
 
 @router.get("/me", response_model=UsuarioOut)
 def me(user: dict = Depends(get_current_user)):
+    ensure_human_user(user)
     return user
 
 
@@ -221,6 +224,7 @@ def atualizar_perfil(
     user: dict = Depends(get_current_user),
     db=Depends(get_db),
 ):
+    ensure_human_user(user)
     account = db.get(User, user["id"])
     if not account:
         raise HTTPException(404, "Usuário não encontrado.")
@@ -258,6 +262,7 @@ def trocar_senha(
     user: dict = Depends(get_current_user),
     db=Depends(get_db),
 ):
+    ensure_human_user(user)
     if not verify_password(body.senha_atual, user["senha_hash"]):
         raise HTTPException(400, "Senha atual incorreta.")
     account = db.get(User, user["id"])

@@ -99,3 +99,36 @@ def test_smtp_settings_validation_and_configured_flag(monkeypatch):
             SECRET_KEY="test-secret",
             PASSWORD_RESET_TOKEN_MINUTES=0,
         )
+
+
+def test_postgres_host_builds_url_encoded_database_url_and_requires_secret(monkeypatch):
+    from app.core.config import Settings
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+
+    with pytest.raises(ValueError, match="SECRET_KEY não definida"):
+        Settings(
+            _env_file=None,
+            DATABASE_URL="",
+            POSTGRES_HOST="postgres",
+            POSTGRES_USER="lucia",
+            POSTGRES_PASSWORD="s/en+ha=com@chars#especiais%",
+            POSTGRES_DB="lucia",
+            SECRET_KEY="",
+        )
+
+    cfg = Settings(
+        _env_file=None,
+        DATABASE_URL="",
+        POSTGRES_HOST="postgres",
+        POSTGRES_PORT=5432,
+        POSTGRES_USER="lucia",
+        POSTGRES_PASSWORD="s/en+ha=com@chars#especiais%",
+        POSTGRES_DB="lucia",
+        SECRET_KEY="test-secret-key-proxmox",
+    )
+    assert cfg.DATABASE_URL == (
+        "postgresql+psycopg://lucia:s%2Fen%2Bha%3Dcom%40chars%23especiais%25@postgres:5432/lucia"
+    )
+    assert cfg.is_local_database is False
