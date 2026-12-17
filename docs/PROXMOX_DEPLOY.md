@@ -128,14 +128,18 @@ Se você roda o agente **Hermes** em outra VM/LXC no mesmo Proxmox VE, configure
 
 ---
 
-## 5. Atualizações futuras
+## 5. Atualizações futuras (manual ou automática via GitHub Actions)
 
+### Atualização manual
 O comando abaixo faz backup prévio do PostgreSQL, aplica `git pull --ff-only`, reconstrói os containers e valida `/api/health`:
 
 ```bash
 cd /opt/IA_lucia
 ./scripts/proxmox-deploy.sh update
 ```
+
+### Atualização automática (GitHub Actions Self-Hosted Runner)
+O workflow [.github/workflows/cd.yml](../.github/workflows/cd.yml) possui o job `deploy-proxmox` configurado para rodar em um **Self-Hosted Runner** com a label `proxmox-lucia`. Sempre que o **CI** passar em um push/merge na `main` (ou via *Run workflow* manual), o runner executa automaticamente `./scripts/proxmox-deploy.sh update` em `/opt/IA_lucia` com trava `flock`, backup automático do PostgreSQL e validação de `/api/health`.
 
 ---
 

@@ -60,3 +60,22 @@ jobs:
           done
           echo "::error::Health check pós-deploy falhou após 3 minutos."
           exit 1
+
+  deploy-proxmox:
+    name: Deploy to Proxmox VE (self-hosted runner)
+    runs-on: [self-hosted, linux, x64, proxmox-lucia]
+    timeout-minutes: 15
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    steps:
+      - name: Update IA_lucia stack on Proxmox VE
+        run: |
+          set -euo pipefail
+          cd /opt/IA_lucia
+          flock -w 300 /tmp/lucia-proxmox-deploy.lock bash -c '
+            set -euo pipefail
+            git fetch origin main
+            git checkout main
+            ./scripts/proxmox-deploy.sh update
+          '
