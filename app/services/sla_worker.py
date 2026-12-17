@@ -1,12 +1,7 @@
 """Worker agendado de deadlines, SLA, protocolos parados e escalonamento."""
 import asyncio
 import datetime as dt
-import hashlib
-import hmac
-import json
 import logging
-import urllib.error
-import urllib.request
 from typing import Callable, Optional
 
 from sqlalchemy import select
@@ -18,55 +13,27 @@ from ..db.models import Protocol
 from .access_service import protocol_departments
 from .notification_service import notify_sla_event
 from .realtime_service import manager
+from .webhooks import dispatch_webhook
 from .workflow_service import record_history
 
 log = logging.getLogger("lucia.sla_worker")
-
-
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Bloqueia redirecionamentos: evita que o webhook seja desviado (SSRF via 30x)."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
-        return None
-
-
-_webhook_opener = urllib.request.build_opener(_NoRedirectHandler)
-
-
-def dispatch_webhook(url: str, payload: dict, secret: str = "") -> bool:
-    """Envia alerta JSON para o webhook HTTP(S) configurado pelo administrador.
-
-    Segurança (anti-SSRF): somente a URL definida em ``ALERT_WEBHOOK_URL`` é aceita.
-    URLs vindas de payloads de usuários/IA nunca são chamadas pelo servidor.
-    """
-    configured = (settings.ALERT_WEBHOOK_URL or "").strip()
-    if not url or not configured or url.strip() != configured:
-        if url:
-            log.warning("Webhook bloqueado: destino diferente de ALERT_WEBHOOK_URL.")
-        return False
-    if not url.startswith(("http://", "https://")):
-        return False
-    body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json",
-        "User-Agent": "Lucia-Workflow-Engine/2.1",
-    }
-    if secret:
-        signature = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-        headers["X-Lucia-Signature"] = f"sha256={signature}"
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    try:
-        with _webhook_opener.open(req, timeout=5) as resp:
-            return 200 <= getattr(resp, "status", 200) < 300
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        log.warning("Falha ao disparar webhook (%s): %s", url, exc)
-        return False
 
 
 def _utc_iso(value: dt.datetime) -> str:
     if value.tzinfo is None:
         value = value.replace(tzinfo=dt.timezone.utc)
     return value.isoformat()
+
+
+def _protocol_context(protocol: Protocol) -> dict:
+    return {
+        "prioridade": protocol.prioridade,
+        "critico": bool(protocol.critico),
+        "descricao": (protocol.descricao or "")[:500],
+        "modelo_nome": protocol.modelo_nome,
+        "criado_por_nome": protocol.criado_por_nome,
+        "responsavel_nome": protocol.responsavel_nome,
+    }
 
 
 def scan_deadlines_and_escalate(
@@ -159,6 +126,8 @@ def scan_deadlines_and_escalate(
                 "departamentos": deps,
                 "criado_por_user_id": p.criado_por_user_id,
                 "sla_due_at": _utc_iso(p.sla_due_at),
+                "minutos_restantes": minutos_restantes,
+                **_protocol_context(p),
                 "timestamp": _utc_iso(agora),
             })
 
@@ -214,6 +183,8 @@ def scan_deadlines_and_escalate(
                 "departamentos": deps,
                 "criado_por_user_id": p.criado_por_user_id,
                 "sla_due_at": _utc_iso(p.sla_due_at),
+                "atraso_minutos": atraso_minutos,
+                **_protocol_context(p),
                 "timestamp": _utc_iso(agora),
             })
 
@@ -267,6 +238,8 @@ def scan_deadlines_and_escalate(
                 "departamento": p.departamento_chave,
                 "departamentos": deps,
                 "criado_por_user_id": p.criado_por_user_id,
+                "horas_parado": horas_parado,
+                **_protocol_context(p),
                 "timestamp": _utc_iso(agora),
             })
 

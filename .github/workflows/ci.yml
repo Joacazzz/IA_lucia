@@ -187,15 +187,30 @@ jobs:
           cache-from: type=gha,scope=api
           cache-to: type=gha,mode=max,scope=api
 
-      - name: Build Frontend image
+      - name: Build Frontend image (Proxmox / Caddy relative /api)
         uses: docker/build-push-action@v6
         with:
           context: frontend
           file: frontend/Dockerfile
           push: false
-          build-args: VITE_API_URL=https://api.lucia.invalid
+          build-args: VITE_API_URL=/api
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Validate Proxmox production compose, Caddyfile, and scripts
+        run: |
+          bash -n scripts/backup-postgres.sh scripts/proxmox-deploy.sh scripts/run-podman.sh
+          cp .env.prod.example .env
+          POSTGRES_PASSWORD=ci-test-password \
+          SECRET_KEY=ci-secret-key-with-sufficient-entropy-for-tests-123456 \
+          CORS_ORIGINS=http://192.168.1.50 \
+          FRONTEND_URL=http://192.168.1.50 \
+          docker compose -f docker-compose.prod.yml config -q
+          rm -f .env
+          docker run --rm \
+            -e SITE_ADDRESS=:80 \
+            -v "${{ github.workspace }}/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
   ci-gate:
     name: CI Gate

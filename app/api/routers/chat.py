@@ -23,6 +23,7 @@ from ...schemas import (
 from ...services import chat_service
 from ...services.attachments_service import INLINE_PREVIEW_TYPES, build_attachment_response
 from ...services.realtime_service import manager
+from ...services.webhooks import dispatch_configured_webhook
 
 router = APIRouter(prefix="/chat", tags=["Chat Interno"])
 
@@ -345,9 +346,11 @@ def converter_em_protocolo(
     db=Depends(get_db),
     user: dict = Depends(require_permission("chat:internal_access")),
 ):
-    protocol, broadcast_event, dm_converted_event, participants = (
+    protocol, broadcast_event, dm_converted_event, participants, alert_payload = (
         chat_service.convert_conversation_to_protocol(db, user, conversation_id, body)
     )
     background.add_task(manager.broadcast, broadcast_event)
+    if alert_payload is not None:
+        background.add_task(dispatch_configured_webhook, alert_payload)
     background.add_task(manager.send_to_users, participants, dm_converted_event)
     return protocol

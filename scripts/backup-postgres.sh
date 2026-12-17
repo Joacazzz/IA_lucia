@@ -12,7 +12,10 @@
 
 set -euo pipefail
 
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
 COMPOSE_FILE="${COMPOSE_FILE:-$ROOT_DIR/docker-compose.prod.yml}"
 BACKUP_DIR="${BACKUP_DIR:-$ROOT_DIR/backups}"
 RETENTION_DAYS="${RETENTION_DAYS:-14}"
@@ -75,7 +78,11 @@ ENGINE="$(detect_engine)"
 echo "[$(date -Iseconds)] Iniciando backup do banco '$PG_DB' via $ENGINE..."
 
 if [[ "$ENGINE" == "docker" ]]; then
-  docker compose -f "$COMPOSE_FILE" exec -T postgres \
+  compose_args=(--project-directory "$ROOT_DIR" -f "$COMPOSE_FILE")
+  if [[ -f "$ROOT_DIR/.env" ]]; then
+    compose_args+=(--env-file "$ROOT_DIR/.env")
+  fi
+  docker compose "${compose_args[@]}" exec -T postgres \
     pg_dump -U "$PG_USER" -d "$PG_DB" --clean --if-exists --no-owner --no-privileges \
     | gzip -9 > "$TMP_FILE"
 elif [[ "$ENGINE" == "podman" ]]; then

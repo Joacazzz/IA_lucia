@@ -47,6 +47,7 @@ from .sla_service import (
     extend_sla_due_at,
     load_active_holidays,
 )
+from .webhooks import build_protocol_alert_payload
 from .workflow_service import (
     INTENT_RULES,
     STATUS_TO_WORKFLOW_STATE,
@@ -70,6 +71,7 @@ _TRANSICOES_STATUS: dict[str, set[str]] = {
 class ProtocolUpdateOutcome:
     protocol: Protocol
     ws_events: list[dict] = field(default_factory=list)
+    webhook_payloads: list[dict] = field(default_factory=list)
     pending_approval: ApprovalRequest | None = None
     pending_message: str = ""
 
@@ -116,15 +118,25 @@ def record_protocol_history(
     to_state: str | None = None,
     created_at: dt.datetime | None = None,
 ) -> ProtocolHistory:
+    is_service = bool(usuario.get("is_service"))
+    actor_id = usuario["id"] if usuario.get("id") is not None else 0
+    effective_trigger_type = (
+        "ia" if (is_service and trigger_type == "user") else trigger_type
+    )
+    default_source = (
+        f"service:{usuario.get('service_name') or 'integracao'}"
+        if is_service
+        else f"user:{usuario.get('email', actor_id)}"
+    )
     return record_history(
         db,
         protocolo,
         event=event,
-        actor_id=usuario["id"],
+        actor_id=actor_id,
         actor_nome=usuario["nome"],
         actor_role=usuario["papel"],
-        trigger_type=trigger_type,
-        trigger_source=trigger_source or f"user:{usuario.get('email', usuario['id'])}",
+        trigger_type=effective_trigger_type,
+        trigger_source=trigger_source or default_source,
         from_state=from_state,
         to_state=to_state,
         details=details,
@@ -231,7 +243,10 @@ def list_protocols(
         ))
     conditions.extend(protocol_filter(user))
     if meus:
-        conditions.append(Protocol.responsavel_user_id == user["id"])
+        if user.get("id") is None:
+            conditions.append(Protocol.id < 0)
+        else:
+            conditions.append(Protocol.responsavel_user_id == user["id"])
 
     total = int(db.scalar(select(func.count()).select_from(Protocol).where(*conditions)) or 0)
     base_order = (
@@ -497,9 +512,13 @@ def create_protocol(
     body: ProtoCreate,
     *,
     now: Optional[dt.datetime] = None,
-) -> tuple[Protocol, dict]:
+) -> tuple[Protocol, dict, dict | None]:
     if is_admin_or_master(user):
         origem = body.departamento_origem_chave
+        if not origem:
+            raise HTTPException(400, "Selecione o departamento de origem.")
+    elif user.get("is_service"):
+        origem = body.departamento_origem_chave or user.get("departamento_chave")
         if not origem:
             raise HTTPException(400, "Selecione o departamento de origem.")
     elif user.get("papel") == "user":
@@ -700,7 +719,25 @@ def create_protocol(
         "criado_por_user_id": p.criado_por_user_id,
         "timestamp": _agora_iso(),
     }
-    return p, ws_event
+    alert_payload = None
+    if p.critico and (not user.get("is_service") or settings.HERMES_WEBHOOK_ECHO_SELF):
+        alert_payload = build_protocol_alert_payload(
+            p,
+            tipo="novo_protocolo_critico",
+            severidade="critical",
+            mensagem=(
+                f"Protocolo crítico {p.numero} aberto por {user['nome']}: "
+                f"{departamentos_por_chave[origem].nome} → {depto_destino.nome}"
+                + (f" ({modelo.nome})" if modelo else "")
+            ),
+            origem_nome=departamentos_por_chave[origem].nome,
+            destino_nome=depto_destino.nome,
+            extra={
+                "criado_por_servico": bool(user.get("is_service")),
+                "proximo_departamento": proximo,
+            },
+        )
+    return p, ws_event, alert_payload
 
 
 def update_protocol(
@@ -906,7 +943,9 @@ def update_protocol(
             ))
 
     ws_events: list[dict] = []
+    webhook_payloads: list[dict] = []
     if atualizacao:
+        was_critico = bool(p.critico)
         agora = agora_base
         atualizacao["atualizado_em"] = agora
         atualizacao["stalled_alert_sent_at"] = None
@@ -1029,8 +1068,25 @@ def update_protocol(
                 "criado_por_user_id": p.criado_por_user_id,
                 "timestamp": _agora_iso(),
             })
+        if not was_critico and p.critico:
+            webhook_payloads.append(
+                build_protocol_alert_payload(
+                    p,
+                    tipo="protocolo_promovido_critico",
+                    severidade="critical",
+                    mensagem=(
+                        f"Protocolo {p.numero} foi promovido para CRÍTICO por {user['nome']} "
+                        f"(setor: {p.departamento_chave})."
+                    ),
+                    extra={"atualizado_por": user["nome"]},
+                )
+            )
 
-    return ProtocolUpdateOutcome(protocol=p, ws_events=ws_events)
+    return ProtocolUpdateOutcome(
+        protocol=p,
+        ws_events=ws_events,
+        webhook_payloads=webhook_payloads,
+    )
 
 
 def transition_protocol(

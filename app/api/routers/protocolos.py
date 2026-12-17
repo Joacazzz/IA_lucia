@@ -4,7 +4,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from fastapi.responses import JSONResponse
 
-from ...core.security import require_any_permission, require_permission
+from ...core.security import ensure_human_user, require_any_permission, require_permission
 from ...core.time import utcnow
 from ...db.database import get_db
 from ...schemas import (
@@ -29,6 +29,7 @@ from ...schemas import (
 from ...services import protocol_service
 from ...services.attachments_service import build_attachment_response
 from ...services.realtime_service import manager
+from ...services.webhooks import dispatch_configured_webhook
 
 router = APIRouter(prefix="/protocolos", tags=["Protocolos"])
 
@@ -161,8 +162,12 @@ def criar(
     db=Depends(get_db),
     _user: dict = Depends(require_any_permission("protocolos.create", "protocol:own")),
 ):
-    protocol, ws_event = protocol_service.create_protocol(db, _user, body, now=utcnow())
+    protocol, ws_event, alert_payload = protocol_service.create_protocol(
+        db, _user, body, now=utcnow()
+    )
     background.add_task(manager.broadcast, ws_event)
+    if alert_payload is not None:
+        background.add_task(dispatch_configured_webhook, alert_payload)
     return protocol
 
 
@@ -177,6 +182,8 @@ def atualizar(
     outcome = protocol_service.update_protocol(db, _user, numero, body, now=utcnow())
     for ev in outcome.ws_events:
         background.add_task(manager.broadcast, ev)
+    for payload in outcome.webhook_payloads:
+        background.add_task(dispatch_configured_webhook, payload)
     if outcome.pending_approval is not None:
         return JSONResponse(
             status_code=202,
@@ -317,7 +324,14 @@ def comentar(
     body: ProtocoloComentarioIn,
     background: BackgroundTasks,
     db=Depends(get_db),
-    _user: dict = Depends(require_any_permission("protocolos.update", "protocol:queue", "protocol:own")),
+    _user: dict = Depends(
+        require_any_permission(
+            "protocolos.comment",
+            "protocolos.update",
+            "protocol:queue",
+            "protocol:own",
+        )
+    ),
 ):
     history_out, ws_event = protocol_service.add_protocol_comment(
         db, _user, numero, body, now=utcnow()
@@ -334,6 +348,7 @@ def avaliar_protocolo(
     db=Depends(get_db),
     _user: dict = Depends(require_any_permission("protocolos.read", "protocol:own", "protocol:queue")),
 ):
+    ensure_human_user(_user)
     protocol, ws_event = protocol_service.evaluate_protocol(
         db, _user, numero, body, now=utcnow()
     )
